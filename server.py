@@ -126,6 +126,11 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
             else:
                 self.send_json(200, self.user_view(user))
+        elif path == "/api/audit/verify":
+            if not self.current_user():
+                self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
+                return
+            self.send_json(200, STORE.verify_audit())
         elif path == "/api/demo":
             if not self.current_user():
                 self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})

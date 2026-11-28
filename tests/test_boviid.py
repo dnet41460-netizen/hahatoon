@@ -15,7 +15,7 @@ import domain
 import server
 from demo_data import demo_result
 from storage import Store
-from db_models import AnimalEntity
+from db_models import AnimalEntity, AuditEntry
 
 ROLE_USERS = {server.ROLE_KEYS[key]: key for key in ("zootech", "vet", "operator", "manager")}
 
@@ -285,6 +285,20 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(history_status, 200)
         self.assertEqual(len(history["history"]), animal["historyCount"])
         self.assertIn("milkTrend", data)
+
+    def test_audit_hash_chain_detects_changed_entry(self):
+        status, result = self.call("POST", "/api/animals", {"id":"9301", "name":"Hash test"}, role=server.ROLE_KEYS["zootech"])
+        self.assertEqual(status, 201)
+        verified, integrity = self.call("GET", "/api/audit/verify")
+        self.assertEqual(verified, 200)
+        self.assertTrue(integrity["valid"])
+        with server.STORE.Session.begin() as db:
+            entry = db.get(AuditEntry, result["audit"]["id"])
+            entry.changes = {"tampered": True}
+        verified, integrity = self.call("GET", "/api/audit/verify")
+        self.assertEqual(verified, 200)
+        self.assertFalse(integrity["valid"])
+        self.assertEqual(integrity["firstInvalidId"], result["audit"]["id"])
 
     def test_upgrade_from_0001_adds_and_backfills_birth_date(self):
         store = Store(self.db_path)

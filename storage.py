@@ -14,11 +14,27 @@ from sqlalchemy import URL, create_engine, event, func, inspect, select
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
-from db_models import (AnimalEntity, AnimalEvent, AppSnapshot, AuditEntry, DemoUser,
+from db_models import (AnimalEntity, AnimalEvent, AppSnapshot, AuditEntry, AuditHead, DemoUser,
                        ImportBatch, ImportSourceRow, InventoryAssignment, LinkResolution, TaskResolution,
                        UserSession, utc_now)
 
 ROOT = Path(__file__).resolve().parent
+
+
+def _audit_digest(entry: AuditEntry, previous: str) -> str:
+    created = entry.created_at
+    if isinstance(created, str):
+        created = datetime.fromisoformat(created.replace("Z", "+00:00"))
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    created = created.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    material = {"id": entry.id, "role": entry.role, "action": entry.action,
+                "entity": entry.entity, "entityId": entry.entity_id,
+                "changes": entry.changes or {}, "createdAt": created,
+                "prevHash": previous}
+    payload = json.dumps(material, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 def _iso(value: datetime | None) -> str:
@@ -136,7 +152,7 @@ class Store:
             if "audit_log" in tables:
                 for row in db.connection().exec_driver_sql("SELECT id,role,action,entity,entity_id,changes,created_at FROM audit_log ORDER BY id").fetchall():
                     if db.get(AuditEntry, row[0]) is None:
-                        db.add(AuditEntry(id=row[0], role=row[1], action=row[2], entity=row[3], entity_id=row[4], changes=_json_load(row[5], {}), created_at=_datetime(row[6])))
+                        self._add_audit(db, row[1], row[2], row[3], row[4], _json_load(row[5], {}), _datetime(row[6]))
             if "legacy_link_resolutions" in tables:
                 for sheet, source_row, uid, role, created_at in db.connection().exec_driver_sql("SELECT source_sheet,source_row,uid,role,created_at FROM legacy_link_resolutions").fetchall():
                     db.add(LinkResolution(source_sheet=sheet, source_row=source_row, animal_uid=uid_remap.get(uid, uid), role=role, created_at=_datetime(created_at)))
@@ -149,6 +165,23 @@ class Store:
             db.add(animal)
             db.flush()
         return animal
+
+    @staticmethod
+    def _add_audit(db: Session, role: str, action: str, entity: str, entity_id: str,
+                   changes: dict, created_at: datetime | None = None) -> AuditEntry:
+        head = db.scalar(select(AuditHead).where(AuditHead.id == 1).with_for_update())
+        if head is None:
+            head = AuditHead(id=1, entry_hash="")
+            db.add(head)
+            db.flush()
+        entry = AuditEntry(role=role, action=action, entity=entity, entity_id=entity_id,
+                           changes=changes or {}, created_at=created_at or utc_now(), prev_hash=head.entry_hash or "")
+        db.add(entry)
+        db.flush()
+        entry.entry_hash = _audit_digest(entry, head.entry_hash or "")
+        head.entry_hash = entry.entry_hash
+        db.flush()
+        return entry
 
     @staticmethod
     def _animal_model(animal: dict, batch_id: int | None) -> AnimalEntity:
@@ -265,10 +298,8 @@ class Store:
                     setattr(model, key, getattr(updated, key))
             if animal.get("id") and not db.query(InventoryAssignment).filter_by(animal_uid=animal["uid"], inventory_number=str(animal["id"])).first():
                 db.add(InventoryAssignment(animal_uid=animal["uid"], inventory_number=str(animal["id"]), source_sheet=animal.get("sourceSheet"), source_row=animal.get("sourceRow")))
-            entry = AuditEntry(role=role, action=action, entity="animal", entity_id=animal["uid"],
-                               changes=changes or {"name": animal.get("name"), "inventory": animal.get("id"), "status": animal.get("status")}, created_at=now)
-            db.add(entry)
-            db.flush()
+            entry = self._add_audit(db, role, action, "animal", animal["uid"],
+                                    changes or {"name": animal.get("name"), "inventory": animal.get("id"), "status": animal.get("status")}, now)
             audit_id = entry.id
         return {"id": audit_id, "role": role, "action": action, "entity": "animal", "entityId": animal["uid"], "changes": changes or {}, "createdAt": _iso(now)}
 
@@ -288,9 +319,7 @@ class Store:
             item["recordId"] = model.id
             model.payload = item
             changes = {key: value for key, value in item.items() if key not in ("uid", "createdAt", "role")}
-            audit = AuditEntry(role=role, action="create", entity=item["type"], entity_id=item["uid"], changes=changes, created_at=now)
-            db.add(audit)
-            db.flush()
+            audit = self._add_audit(db, role, "create", item["type"], item["uid"], changes, now)
             audit_id = audit.id
         return item, {"id": audit_id, "role": role, "action": "create", "entity": item["type"], "entityId": item["uid"], "changes": changes, "createdAt": _iso(now)}
 
@@ -324,16 +353,27 @@ class Store:
             model.event_date = str(updated.get("date") or "")
             model.payload = updated
             model.role = role
-            audit = AuditEntry(role=role, action="update", entity=model.event_type, entity_id=model.animal_uid, changes=changes, created_at=now)
-            db.add(audit)
-            db.flush()
+            audit = self._add_audit(db, role, "update", model.event_type, model.animal_uid, changes, now)
             audit_id = audit.id
         return updated, {"id": audit_id, "role": role, "action": "update", "entity": updated.get("type", "record"), "entityId": updated.get("uid", ""), "changes": changes, "createdAt": _iso(now)}
 
     def audit(self, limit: int = 500) -> list[dict]:
         with self.Session() as db:
             rows = db.scalars(select(AuditEntry).order_by(AuditEntry.id.desc()).limit(limit)).all()
-            return [{"id": r.id, "role": r.role, "action": r.action, "entity": r.entity, "entityId": r.entity_id, "changes": r.changes, "createdAt": _iso(r.created_at)} for r in rows]
+            return [{"id": r.id, "role": r.role, "action": r.action, "entity": r.entity, "entityId": r.entity_id, "changes": r.changes, "createdAt": _iso(r.created_at), "prevHash": r.prev_hash, "hash": r.entry_hash} for r in rows]
+
+    def verify_audit(self) -> dict:
+        with self.Session() as db:
+            rows = db.scalars(select(AuditEntry).order_by(AuditEntry.id)).all()
+            previous = ""
+            for row in rows:
+                if (row.prev_hash or "") != previous or row.entry_hash != _audit_digest(row, previous):
+                    return {"valid": False, "checked": row.id - 1, "firstInvalidId": row.id, "headHash": previous}
+                previous = row.entry_hash
+            head = db.get(AuditHead, 1)
+            if head and (head.entry_hash or "") != previous:
+                return {"valid": False, "checked": len(rows), "firstInvalidId": None, "headHash": previous}
+            return {"valid": True, "checked": len(rows), "firstInvalidId": None, "headHash": previous}
 
     def save_link(self, sheet: str, row: int, uid: str, role: str) -> dict:
         now = utc_now()
@@ -344,9 +384,7 @@ class Store:
                 link.animal_uid, link.role, link.created_at = uid, role, now
             else:
                 db.add(LinkResolution(source_sheet=sheet, source_row=row, animal_uid=uid, role=role, created_at=now))
-            audit = AuditEntry(role=role, action="link", entity=sheet, entity_id=f"{sheet}:{row}", changes=changes, created_at=now)
-            db.add(audit)
-            db.flush()
+            audit = self._add_audit(db, role, "link", sheet, f"{sheet}:{row}", changes, now)
             audit_id = audit.id
         return {"id": audit_id, "role": role, "action": "link", "entity": sheet, "entityId": f"{sheet}:{row}", "changes": changes, "createdAt": _iso(now)}
 
@@ -374,8 +412,8 @@ class Store:
                 model = TaskResolution(task_key=task_key, batch_id=str(batch_id), task_type=task_type,
                                        source_sheet=sheet, source_row=row, note=note, role=role, created_at=now)
                 db.add(model)
-                db.add(AuditEntry(role=role, action="close", entity="task", entity_id=task_key,
-                                  changes={"type": task_type, "sheet": sheet, "row": row, "note": note}, created_at=now))
+                self._add_audit(db, role, "close", "task", task_key,
+                                {"type": task_type, "sheet": sheet, "row": row, "note": note}, now)
                 db.flush()
             return {"taskKey": model.task_key, "batchId": model.batch_id, "type": model.task_type,
                     "sheet": model.source_sheet, "row": model.source_row, "note": model.note,
