@@ -20,7 +20,7 @@ from demo_data import demo_result
 from storage import Store
 
 ROOT = Path(__file__).resolve().parent
-STORE = Store(ROOT / ".boviid" / "boviid.sqlite3")
+STORE = Store()
 MAX_UPLOAD = 25 * 1024 * 1024
 MAX_JSON = 1024 * 1024
 SESSION_SECONDS = 12 * 60 * 60
