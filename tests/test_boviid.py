@@ -244,6 +244,46 @@ class ApiTests(unittest.TestCase):
         finally:
             migrated.close()
 
+    def test_demo_account_switch_rotates_and_revokes_session(self):
+        self.call("GET", "/api/state", role=server.ROLE_KEYS["zootech"])
+        old_cookie = self.session_cookie
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        connection.request("POST", "/api/switch-account", body=json.dumps({"username":"manager"}), headers={"Content-Type":"application/json", "Cookie":old_cookie})
+        response = connection.getresponse()
+        result = json.loads(response.read().decode("utf-8"))
+        self.assertEqual(response.status, 200)
+        new_cookie = response.getheader("Set-Cookie", "").split(";", 1)[0]
+        connection.close()
+        self.assertNotEqual(old_cookie, new_cookie)
+        self.assertEqual(result["role"], server.ROLE_KEYS["manager"])
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        connection.request("GET", "/api/me", headers={"Cookie":new_cookie})
+        me = connection.getresponse()
+        self.assertEqual(me.status, 200)
+        me.read()
+        connection.close()
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        connection.request("GET", "/api/me", headers={"Cookie":old_cookie})
+        revoked = connection.getresponse()
+        self.assertEqual(revoked.status, 401)
+        revoked.read()
+        connection.close()
+        status, _ = self.call("POST", "/api/logout", {}, headers={"Cookie":new_cookie})
+        self.assertEqual(status, 200)
+        status, _ = self.call("GET", "/api/me", headers={"Cookie":new_cookie})
+        self.assertEqual(status, 401)
+
+    def test_config_and_no_store_headers(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        connection.request("GET", "/api/config")
+        response = connection.getresponse()
+        config = json.loads(response.read().decode("utf-8"))
+        self.assertEqual(response.status, 200)
+        self.assertTrue(config["demoMode"])
+        self.assertEqual(len(config["demoAccounts"]), 4)
+        self.assertIn("no-store", response.getheader("Cache-Control", ""))
+        connection.close()
+
     def test_first_start_seeds_sample_idempotently(self):
         self.assertTrue(server.seed_sample_if_empty())
         report = server.STORE.import_report()

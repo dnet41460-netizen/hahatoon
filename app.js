@@ -42,7 +42,7 @@ const QUALITY_TYPES={
   unrecognizedVariants:{label:'Неизвестные варианты справочников',description:'Новые значения не подменялись автоматически; проверьте и сопоставьте их вручную.',rows:d=>Object.entries(d.unrecognizedVariants||{}).flatMap(([field,items])=>items.map(x=>({...x,field})))},
 };
 
-const state={user:null,role:'\u0417\u043e\u043e\u0442\u0435\u0445\u043d\u0438\u043a',animals:[...SAMPLE_ANIMALS],book:null,diagnostics:null,audit:[],records:{},summary:null,isDemo:false,search:'',page:1,pageSize:15,qualityFilter:'all',taskFilter:'all',milkRange:7,herdScope:'active'};
+const state={user:null,role:'\u0417\u043e\u043e\u0442\u0435\u0445\u043d\u0438\u043a',animals:[...SAMPLE_ANIMALS],book:null,diagnostics:null,audit:[],records:{},summary:null,isDemo:false,demoMode:true,demoAccounts:[],search:'',page:1,pageSize:15,qualityFilter:'all',taskFilter:'all',milkRange:7,herdScope:'active'};
 let toastTimer=null,pendingEvent=null,modalReturnFocus=null;
 const $=(selector,root=document)=>root.querySelector(selector);
 const $$=(selector,root=document)=>[...root.querySelectorAll(selector)];
@@ -63,7 +63,7 @@ async function request(url,options={}){
   let response;
   try{response=await fetch(url,{...options,headers})}catch(error){throw new Error('Не удалось связаться с локальным сервером. Проверьте, что он запущен.')}
   const body=await response.json().catch(()=>({error:'Сервер вернул некорректный ответ'}));
-  if(!response.ok){const error=new Error(body.error||`Ошибка запроса (${response.status})`);error.status=response.status;error.body=body;throw error}
+  if(!response.ok){const error=new Error(body.error||`Request failed (${response.status})`);error.status=response.status;error.body=body;if(response.status===401&&state.user&&!['/api/login','/api/logout','/api/switch-account'].includes(url))handleExpiredSession();throw error}
   return body;
 }
 function applyServerState(data){
@@ -86,10 +86,15 @@ function navigate(view){
   $('#breadcrumbCurrent').textContent=labels[view]||'Обзор';$('#sidebar').classList.remove('open');
   if(view==='animals')renderAnimals();if(view==='tasks')renderTasks();if(view==='activity')renderActivity();if(view==='quality')renderQuality();
 }
-function setUser(user){state.user=user;state.role=user.role;state.taskFilter=ROLE_DASHBOARDS[user.role]?.filter||'all';$('#userRoleLabel').textContent=user.role;$('#topRoleLabel').textContent=user.role;$('#userName').textContent=user.displayName;$('#userAvatar').textContent=(user.displayName||user.username).split(/\s+/).map(x=>x[0]).slice(0,2).join('').toUpperCase();$('.top-avatar').textContent=$('#userAvatar').textContent;$('#loginScreen').classList.add('hidden');$('.app-shell').classList.remove('hidden');renderAll()}
-async function login(username,password){const data=await request('/api/login',{method:'POST',body:JSON.stringify({username,password})});setUser(data);await loadPersistedState()}
-async function logout(){await request('/api/logout',{method:'POST',body:'{}'});state.user=null;$('.app-shell').classList.add('hidden');$('#loginScreen').classList.remove('hidden')}
-async function bootstrapAuth(){try{const user=await request('/api/me');setUser(user);await loadPersistedState()}catch{state.user=null;$('.app-shell').classList.add('hidden');$('#loginScreen').classList.remove('hidden')}}
+function resetUserData(){state.animals=[];state.book=null;state.diagnostics=null;state.audit=[];state.records={};state.summary=null;state.isDemo=false;state.page=1;state.user=null;state.role='';}
+function showLogin(message=''){resetUserData();$('.app-shell').classList.add('hidden');$('#loginScreen').classList.remove('hidden');$('#loginError').textContent=message;}
+function handleExpiredSession(){showLogin('?????? ???????????. ??????? ?????.');}
+function setUser(user){state.user=user;state.role=user.role;state.taskFilter=ROLE_DASHBOARDS[user.role]?.filter||'all';$('#userRoleLabel').textContent=user.role;$('#topRoleLabel').textContent=user.role;$('#userName').textContent=user.displayName;$('#userAvatar').textContent=(user.displayName||user.username).split(/\s+/).map(x=>x[0]).slice(0,2).join('').toUpperCase();$('.top-avatar').textContent=$('#userAvatar').textContent;$('#loginScreen').classList.add('hidden');$('.app-shell').classList.remove('hidden');$('#profileMenu').classList.add('hidden');renderAll()}
+async function login(username,password){const data=await request('/api/login',{method:'POST',body:JSON.stringify({username,password})});resetUserData();setUser(data);await loadPersistedState()}
+async function logout(){try{await request('/api/logout',{method:'POST',body:'{}'})}finally{showLogin('?? ????? ?? ????????.')}}
+function renderDemoAccounts(){const demo=Boolean(state.demoMode);$('.demo-logins').classList.toggle('hidden',!demo);$('.quick-logins').classList.toggle('hidden',!demo);$('#switchAccountButton').textContent=demo?'??????? ???????':'????? ??? ?????? ?????????';$('#accountDialogTitle').textContent=demo?'????? ????-????????':'????? ????????';$('#accountList').innerHTML=(state.demoAccounts||[]).map(account=>`<button class="account-option" type="button" data-account="${esc(account.username)}"><b>${esc(account.displayName)}</b><span>${esc(({zootech:'?????????',vet:'???????',operator:'????????',manager:'????????????'})[account.role]||account.role)}</span></button>`).join('');}
+async function switchAccount(username){if(!state.demoMode){await logout();return}const user=await request('/api/switch-account',{method:'POST',body:JSON.stringify({username})});resetUserData();setUser(user);$('#accountBackdrop').classList.add('hidden');await loadPersistedState()}
+async function bootstrapAuth(){try{const config=await request('/api/config');state.demoMode=Boolean(config.demoMode);state.demoAccounts=config.demoAccounts||[];renderDemoAccounts();const health=await request('/health');$('#appVersion').textContent=health.version||'dev';const user=await request('/api/me');setUser(user);await loadPersistedState()}catch(error){if(error.status===401){showLogin('??????? ? ???????.');return}showLogin(`?? ??????? ???????????? ? BoviID: ${error.message}`)}}
 function renderPermissions(){
   const canMaster=state.role==='Зоотехник';
   $$('[data-view="import"]').forEach(el=>el.classList.toggle('hidden',state.role==='Руководитель'));
@@ -352,6 +357,11 @@ function wire(){
   $('#mobileMenu').addEventListener('click',()=>$('#sidebar').classList.toggle('open'));
   $('#loginForm').addEventListener('submit',async event=>{event.preventDefault();$('#loginError').textContent='';try{await login($('#loginUsername').value,$('#loginPassword').value)}catch(error){$('#loginError').textContent=error.message}});
   $$('[data-login]').forEach(button=>button.addEventListener('click',()=>{const username=button.dataset.login;$('#loginUsername').value=username;$('#loginPassword').value='boviid123';$('#loginForm').requestSubmit()}));
+  $('#profileMenuButton').addEventListener('click',()=>{const menu=$('#profileMenu');menu.classList.toggle('hidden');$('#profileMenuButton').setAttribute('aria-expanded',String(!menu.classList.contains('hidden')))});
+  $('#switchAccountButton').addEventListener('click',()=>{ $('#profileMenu').classList.add('hidden'); if(!state.demoMode){logout();return} $('#accountBackdrop').classList.remove('hidden');renderDemoAccounts() });
+  $('#closeAccounts').addEventListener('click',()=>$('#accountBackdrop').classList.add('hidden'));
+  $('#accountBackdrop').addEventListener('click',event=>{if(event.target===$('#accountBackdrop'))$('#accountBackdrop').classList.add('hidden')});
+  $('#accountList').addEventListener('click',event=>{const option=event.target.closest('[data-account]');if(option)switchAccount(option.dataset.account).catch(error=>toast(error.message,'error'))});
   $('#logoutButton').addEventListener('click',()=>logout().catch(error=>toast(error.message,'error')));
   $('#brandLink')?.addEventListener('click',event=>{event.preventDefault();navigate('overview')});
   $('#noticeButton').addEventListener('click',()=>navigate('tasks'));

@@ -10,7 +10,7 @@ from typing import Any
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import URL, create_engine, event, inspect, select
+from sqlalchemy import URL, create_engine, event, func, inspect, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from db_models import (AnimalEntity, AnimalEvent, AppSnapshot, AuditEntry, DemoUser,
@@ -48,6 +48,10 @@ class Store:
             self.path: Path | None = path
         else:
             url = str(database)
+            if url.startswith("postgres://"):
+                url = "postgresql+psycopg://" + url[len("postgres://"):]
+            elif url.startswith("postgresql://") and "+" not in url.split(":", 1)[0]:
+                url = "postgresql+psycopg://" + url[len("postgresql://"):]
             self.path = None
         kwargs: dict[str, Any] = {"future": True, "pool_pre_ping": True}
         if url.get_backend_name() == "sqlite":
@@ -335,6 +339,10 @@ class Store:
         with self.Session() as db:
             return db.scalar(select(DemoUser).where(DemoUser.username == username, DemoUser.enabled.is_(True)))
 
+    def count_animals(self) -> int:
+        with self.Session() as db:
+            return int(db.scalar(select(func.count()).select_from(AnimalEntity)) or 0)
+
     def create_session(self, user_id: int, token_hash: str, expires_at: datetime) -> None:
         with self.Session.begin() as db:
             db.add(UserSession(token_hash=token_hash, user_id=user_id, expires_at=expires_at))
@@ -344,6 +352,21 @@ class Store:
             session = db.get(UserSession, token_hash)
             if session:
                 db.delete(session)
+
+    def replace_session(self, old_token_hash: str, user_id: int, new_token_hash: str, expires_at: datetime) -> bool:
+        with self.Session.begin() as db:
+            old_session = db.get(UserSession, old_token_hash)
+            if not old_session:
+                return False
+            old_expiry = old_session.expires_at
+            if old_expiry.tzinfo is None:
+                old_expiry = old_expiry.replace(tzinfo=timezone.utc)
+            if old_expiry <= utc_now():
+                db.delete(old_session)
+                return False
+            db.delete(old_session)
+            db.add(UserSession(token_hash=new_token_hash, user_id=user_id, expires_at=expires_at))
+            return True
 
     def session_user(self, token_hash: str) -> DemoUser | None:
         with self.Session() as db:

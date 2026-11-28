@@ -8,6 +8,8 @@ import re
 import uuid
 import secrets
 import hmac
+import os
+from datetime import datetime, timezone
 from datetime import timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,6 +24,18 @@ STORE = Store(ROOT / ".boviid" / "boviid.sqlite3")
 MAX_UPLOAD = 25 * 1024 * 1024
 MAX_JSON = 1024 * 1024
 SESSION_SECONDS = 12 * 60 * 60
+DEMO_MODE = os.environ.get("BOVIID_DEMO", "1").strip().casefold() in {"1", "true", "yes"}
+ENVIRONMENT = os.environ.get("BOVIID_ENV", "development").strip().casefold()
+SECRET_KEY = os.environ.get("BOVIID_SECRET_KEY", "local-demo-only-change-before-deploy")
+BUILD_VERSION = os.environ.get("BOVIID_BUILD_VERSION", "dev")
+COOKIE_SECURE = ENVIRONMENT == "production" or os.environ.get("BOVIID_COOKIE_SECURE", "0").strip() == "1"
+
+def session_hash(token: str) -> str:
+    return hmac.new(SECRET_KEY.encode("utf-8"), token.encode("ascii", "ignore"), hashlib.sha256).hexdigest()
+
+def session_cookie(token: str, max_age: int) -> str:
+    secure = "; Secure" if COOKIE_SECURE else ""
+    return f"boviid_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{secure}"
 DEMO_ACCOUNTS = [
     {"username": "zootech", "password": "boviid123", "display_name": "Айгерим К.", "role": "zootech"},
     {"username": "vet", "password": "boviid123", "display_name": "Ержан С.", "role": "vet"},
@@ -84,17 +98,30 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
-        if path == "/api/health":
-            self.send_json(200, {"ok": True, "service": "BoviID", "storage": "SQLite", "localOnly": True})
+        if path in ("/health", "/api/health"):
+            try:
+                from sqlalchemy import text
+                with STORE.engine.connect() as connection:
+                    connection.execute(text("SELECT 1"))
+                    animal_count = STORE.count_animals()
+                self.send_json(200, {"status": "ok", "service": "BoviID", "version": BUILD_VERSION,
+                                     "database": "available", "animals": animal_count})
+            except Exception:
+                self.send_json(503, {"status": "error", "service": "BoviID", "version": BUILD_VERSION,
+                                     "database": "unavailable"})
+        elif path == "/api/config":
+            profiles = [{"username": user["username"], "displayName": user["display_name"], "role": user["role"]}
+                        for user in DEMO_ACCOUNTS] if DEMO_MODE else []
+            self.send_json(200, {"demoMode": DEMO_MODE, "demoAccounts": profiles})
         elif path == "/api/me":
             user = self.current_user()
             if not user:
-                self.send_json(401, {"error": "??????? ? ???????"})
+                self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
             else:
                 self.send_json(200, self.user_view(user))
         elif path == "/api/demo":
             if not self.current_user():
-                self.send_json(401, {"error": "??????? ? ???????"})
+                self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
                 return
             result = demo_result()
             result["isDemo"] = True
@@ -103,7 +130,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(200, merge_persisted_state(result))
         elif path == "/api/state":
             if not self.current_user():
-                self.send_json(401, {"error": "??????? ? ???????"})
+                self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
                 return
             imported = STORE.get_import()
             self.send_json(200, merge_persisted_state(imported or {}))
@@ -120,6 +147,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.handle_login()
         elif path == "/api/logout":
             self.handle_logout()
+        elif path == "/api/switch-account":
+            self.handle_switch_account()
         elif path == "/api/import":
             role = self.demo_role()
             if not role:
@@ -365,7 +394,7 @@ class Handler(SimpleHTTPRequestHandler):
         token = self.cookie_value("boviid_session")
         if not token:
             return None
-        return STORE.session_user(hashlib.sha256(token.encode("ascii", "ignore")).hexdigest())
+        return STORE.session_user(session_hash(token))
 
     def user_view(self, user) -> dict:
         return {"username": user.username, "displayName": user.display_name, "role": ROLE_KEYS.get(user.role, "")}
@@ -376,18 +405,43 @@ class Handler(SimpleHTTPRequestHandler):
             return
         user = STORE.demo_user(str(body.get("username", "")).strip())
         if not user or not password_matches(str(body.get("password", "")), user.password_hash):
-            self.send_json(401, {"error": "???????? ????? ??? ??????"})
+            self.send_json(401, {"error": "\u041d\u0435\u0432\u0435\u0440\u043d\u044b\u0439 \u043b\u043e\u0433\u0438\u043d \u0438\u043b\u0438 \u043f\u0430\u0440\u043e\u043b\u044c"})
             return
         token = secrets.token_urlsafe(32)
-        token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+        token_hash = session_hash(token)
         STORE.create_session(user.id, token_hash, __import__("datetime").datetime.now(__import__("datetime").timezone.utc) + timedelta(seconds=SESSION_SECONDS))
-        self.send_json(200, self.user_view(user), cookie=f"boviid_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}")
+        self.send_json(200, self.user_view(user), cookie=session_cookie(token, SESSION_SECONDS))
+
+    def handle_switch_account(self):
+        if not DEMO_MODE:
+            self.send_json(403, {"error": "????? ????-???????? ?????????"})
+            return
+        old_token = self.cookie_value("boviid_session")
+        old_hash = session_hash(old_token) if old_token else ""
+        current = STORE.session_user(old_hash) if old_hash else None
+        if not current:
+            self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
+            return
+        body = self.read_json()
+        if body is None:
+            return
+        user = STORE.demo_user(str(body.get("username", "")).strip())
+        if not user or user.username not in {item["username"] for item in DEMO_ACCOUNTS}:
+            self.send_json(422, {"error": "???????? ???? ?? ??????? ????-????????"})
+            return
+        token = secrets.token_urlsafe(32)
+        token_hash = session_hash(token)
+        expires_at = datetime.now(timezone.utc) + timedelta(seconds=SESSION_SECONDS)
+        if not STORE.replace_session(old_hash, user.id, token_hash, expires_at):
+            self.send_json(401, {"error": "?????? ???????????. ??????? ?????"})
+            return
+        self.send_json(200, self.user_view(user), cookie=session_cookie(token, SESSION_SECONDS))
 
     def handle_logout(self):
         token = self.cookie_value("boviid_session")
         if token:
-            STORE.revoke_session(hashlib.sha256(token.encode("ascii", "ignore")).hexdigest())
-        self.send_json(200, {"ok": True}, cookie="boviid_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
+            STORE.revoke_session(session_hash(token))
+        self.send_json(200, {"ok": True}, cookie=session_cookie("", 0))
 
     def demo_role(self) -> str:
         user = self.current_user()
@@ -521,7 +575,10 @@ def merge_persisted_state(imported: dict) -> dict:
 def main():
     seed_demo_accounts(STORE)
     seed_sample_if_empty()
-    host, port = "127.0.0.1", 8000
+    if ENVIRONMENT == "production" and (not os.environ.get("BOVIID_SECRET_KEY") or len(SECRET_KEY) < 32):
+        raise SystemExit("BOVIID_SECRET_KEY must be set to at least 32 characters in production")
+    host = os.environ.get("BOVIID_HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", "8000"))
     server = ThreadingHTTPServer((host, port), Handler)
     print(f"BoviID is running locally: http://{host}:{port}")
     print("Press Ctrl+C to stop.")

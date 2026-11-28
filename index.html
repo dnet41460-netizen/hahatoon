@@ -45,7 +45,7 @@
 
       <div class="sidebar-bottom">
         <div class="help-card"><span class="help-icon">✳</span><b>Всё о животном — в одном месте</b><p>Откройте карточку по инвентарному номеру и посмотрите полную историю.</p><button data-view="animals">Открыть реестр <span>↗</span></button></div>
-        <div class="user-card"><span class="user-avatar" id="userAvatar">&#1040;&#1050;</span><span><b id="userName">&#1040;&#1081;&#1075;&#1077;&#1088;&#1080;&#1084; &#1050;.</b><small id="userRoleLabel"></small></span><button class="more-button" id="logoutButton" aria-label="&#1042;&#1099;&#1081;&#1090;&#1080;">&#10162;</button></div>
+        <div class="user-card"><span class="user-avatar" id="userAvatar">&#1040;&#1050;</span><span><b id="userName">&#1040;&#1081;&#1075;&#1077;&#1088;&#1080;&#1084; &#1050;.</b><small id="userRoleLabel"></small></span><div class="profile-wrap"><button class="more-button" id="profileMenuButton" aria-label="&#1052;&#1077;&#1085;&#1102; &#1087;&#1088;&#1086;&#1092;&#1080;&#1083;&#1103;" aria-expanded="false">&#8942;</button><div id="profileMenu" class="profile-menu hidden"><button id="switchAccountButton" type="button">&#1057;&#1084;&#1077;&#1085;&#1080;&#1090;&#1100; &#1072;&#1082;&#1082;&#1072;&#1091;&#1085;&#1090;</button><button id="logoutButton" type="button">&#1042;&#1099;&#1081;&#1090;&#1080;</button></div></div></div>
       </div>
     </aside>
 
@@ -132,6 +132,7 @@
       </section>
     </main>
   </div>
+  <div class="account-backdrop hidden" id="accountBackdrop" role="dialog" aria-modal="true" aria-labelledby="accountDialogTitle"><div class="account-dialog"><button class="modal-close" id="closeAccounts" aria-label="&#1047;&#1072;&#1082;&#1088;&#1099;&#1090;&#1100;">&#215;</button><h2 id="accountDialogTitle">&#1057;&#1084;&#1077;&#1085;&#1072; &#1076;&#1077;&#1084;&#1086;-&#1072;&#1082;&#1082;&#1072;&#1091;&#1085;&#1090;&#1072;</h2><p>&#1042;&#1099;&#1073;&#1077;&#1088;&#1080;&#1090;&#1077; &#1087;&#1088;&#1086;&#1092;&#1080;&#1083;&#1100; &#1076;&#1083;&#1103; &#1087;&#1088;&#1086;&#1089;&#1084;&#1086;&#1090;&#1088;&#1072; &#1088;&#1072;&#1073;&#1086;&#1095;&#1077;&#1075;&#1086; &#1084;&#1077;&#1089;&#1090;&#1072; &#1089;&#1086;&#1086;&#1090;&#1074;&#1077;&#1090;&#1089;&#1090;&#1074;&#1091;&#1102;&#1097;&#1077;&#1081; &#1088;&#1086;&#1083;&#1080;.</p><div id="accountList" class="account-list"></div></div></div>
 
   <div class="modal-backdrop hidden" id="modalBackdrop"><section class="modal" id="animalModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><button class="modal-close" id="modalClose" aria-label="Закрыть">×</button><div id="modalContent"></div></section></div>
   <div class="toast" id="toast" role="status"></div>
