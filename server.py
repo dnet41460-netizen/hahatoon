@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from domain import analyze_book, canonical_inj, normalize_date, parse_csv, parse_xlsx
+from import_tools import analyze_preview, apply_mapping, template_xlsx
 from demo_data import demo_result
 from storage import Store
 
@@ -111,6 +112,10 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == "/api/import/template":
+            body = template_xlsx()
+            self.send_download(200, body, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "boviid-template.xlsx")
+            return
         public_match = re.fullmatch(r"/verify/([A-Za-z0-9_-]{43})(/qr)?", path)
         if public_match:
             if not self.allow_public_request():
@@ -283,6 +288,25 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(403, {"error": "\u0420\u0443\u043a\u043e\u0432\u043e\u0434\u0438\u0442\u0435\u043b\u044c \u043c\u043e\u0436\u0435\u0442 \u0442\u043e\u043b\u044c\u043a\u043e \u043f\u0440\u043e\u0441\u043c\u0430\u0442\u0440\u0438\u0432\u0430\u0442\u044c \u0434\u0430\u043d\u043d\u044b\u0435"})
             else:
                 self.handle_import()
+        elif path == "/api/import/preview":
+            role = self.demo_role()
+            if not role:
+                self.send_json(401, {"error": "Войдите в систему"})
+            elif role == ROLE_KEYS["manager"]:
+                self.send_json(403, {"error": "Руководитель может только просматривать данные"})
+            else:
+                self.handle_import_preview()
+        elif path == "/api/import/rollback":
+            role = self.demo_role()
+            if not role:
+                self.send_json(401, {"error": "Войдите в систему"})
+            elif role == ROLE_KEYS["manager"]:
+                self.send_json(403, {"error": "Руководитель может только просматривать данные"})
+            elif STORE.rollback_import():
+                STORE.clear_links()
+                self.send_json(200, client_state(merge_persisted_state(STORE.get_import() or {})))
+            else:
+                self.send_json(409, {"error": "Предыдущий импорт отсутствует"})
         elif path == "/api/animals":
             self.handle_create_animal()
         elif re.fullmatch(r"/api/animals/.+/public-link", path):
@@ -338,8 +362,11 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 self.send_json(415, {"error": "Поддерживаются файлы .xlsx и .csv"})
                 return
-            result = analyze_book(parsed)
-            if STORE.save_import(result, hashlib.sha256(payload).hexdigest()):
+            mapping_part = next((part for part in message.iter_parts() if part.get_param("name", header="content-disposition") == "mapping"), None)
+            mapping = json.loads((mapping_part.get_payload(decode=True) or b"{}").decode("utf-8")) if mapping_part else None
+            result = analyze_book(apply_mapping(parsed, mapping))
+            digest = hashlib.sha256(payload + json.dumps(mapping or {}, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+            if STORE.save_import(result, digest):
                 STORE.clear_links()
             self.send_json(200, client_state(merge_persisted_state(result)))
         except (ValueError, KeyError, OSError) as exc:
@@ -347,6 +374,39 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as exc:
             print(f"[BoviID] Ошибка импорта: {type(exc).__name__}: {exc}")
             self.send_json(500, {"error": "Не удалось обработать книгу. Проверьте формат и повторите импорт."})
+
+    def handle_import_preview(self):
+        length = self.content_length(MAX_UPLOAD)
+        if length is None:
+            return
+        content_type = self.headers.get("Content-Type", "")
+        if "multipart/form-data" not in content_type:
+            self.send_json(400, {"error": "Выберите файл Excel или CSV"})
+            return
+        from email import policy
+        from email.parser import BytesParser
+        envelope = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + self.rfile.read(length)
+        try:
+            message = BytesParser(policy=policy.default).parsebytes(envelope)
+            upload = next((part for part in message.iter_parts() if part.get_filename()), None)
+            if upload is None:
+                raise ValueError("В запросе нет файла")
+            filename = Path(upload.get_filename()).name
+            payload = upload.get_payload(decode=True) or b""
+            parsed = parse_xlsx(payload, filename) if Path(filename).suffix.lower() == ".xlsx" else parse_csv(payload, filename)
+            mapping_part = next((part for part in message.iter_parts() if part.get_param("name", header="content-disposition") == "mapping"), None)
+            mapping = json.loads((mapping_part.get_payload(decode=True) or b"{}").decode("utf-8")) if mapping_part else None
+            self.send_json(200, analyze_preview(parsed, mapping))
+        except (ValueError, KeyError, OSError) as exc:
+            self.send_json(422, {"error": str(exc) or "Не удалось разобрать файл"})
+
+    def send_download(self, status: int, body: bytes, content_type: str, filename: str):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def handle_create_animal(self):
         role = self.demo_role()

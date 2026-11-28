@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import domain
+import import_tools
 import server
 import storage
 from demo_data import demo_result
@@ -64,6 +65,21 @@ def minimal_xlsx():
 
 
 class DomainTests(unittest.TestCase):
+    def test_column_mapping_recognizes_custom_headers_and_template_has_ten_sheets(self):
+        book = {"fileName": "custom.xlsx", "sheets": {"Herd": {"headers": ["Inventory ID", "Name", "Breed", "Group"],
+                 "rows": [{"_row": 2, "Inventory ID": "T1", "Name": "Cow", "Breed": "Holstein", "Group": "Lactating"}]}}}
+        suggested = import_tools.suggest_mapping(book)
+        mapped = import_tools.apply_mapping(book, suggested["mapping"])
+        registry = mapped["sheets"][domain.EXPECTED_SHEETS[0]]["rows"][0]
+        self.assertIn("T1", registry.values())
+        self.assertIn("Cow", registry.values())
+        template = domain.parse_xlsx(import_tools.template_xlsx(), "template.xlsx")
+        self.assertEqual(len(template["sheets"]), 10)
+        self.assertIn("Инструкция", template["sheets"])
+        for sheet_name in domain.EXPECTED_SHEETS:
+            sheet = template["sheets"][sheet_name]
+            self.assertEqual(len(sheet["headers"]), len([key for key in sheet["rows"][0] if key != "_row"]))
+
     def test_vet_link_recommendation_uses_timeline_and_group_without_auto_linking(self):
         item = {"candidates": [{"uid":"late"}, {"uid":"match"}]}
         animals = {"late":{"uid":"late", "birth":"2025-01-01", "group":"B", "id":"2"},
@@ -312,6 +328,22 @@ class ApiTests(unittest.TestCase):
         status,csv_data=upload("registry.csv","Инв. №;ИНЖ;Кличка\n9003;T126346630;CSV-ветка\n".encode(),"text/csv")
         self.assertEqual(status,200)
         self.assertEqual(csv_data["animals"][0]["name"],"CSV-ветка")
+
+    def test_preview_does_not_write_and_import_can_roll_back(self):
+        self.call("GET", "/api/state", role=server.ROLE_KEYS["zootech"])
+        before = len((server.STORE.get_import() or {}).get("animals", []))
+        boundary="BOVIID-PREVIEW"
+        body=(f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"registry.xlsx\"\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n".encode()+minimal_xlsx()+f"\r\n--{boundary}--\r\n".encode())
+        connection=http.client.HTTPConnection("127.0.0.1",self.port,timeout=20)
+        connection.request("POST","/api/import/preview",body=body,headers={"Content-Type":f"multipart/form-data; boundary={boundary}","Cookie":self.session_cookie})
+        response=connection.getresponse(); preview=json.loads(response.read().decode("utf-8")); connection.close()
+        self.assertEqual(response.status,200)
+        self.assertEqual(preview["animalsToCreate"],1)
+        self.assertEqual(len((server.STORE.get_import() or {}).get("animals", [])),before)
+        first=demo_result();server.STORE.save_import(first,"batch-one")
+        second={**first,"fileName":"second.xlsx"};server.STORE.save_import(second,"batch-two")
+        self.assertTrue(server.STORE.rollback_import())
+        self.assertEqual(server.STORE.import_report()["fileName"],first["fileName"])
 
     def test_state_keeps_timeline_lazy_and_loads_it_by_animal(self):
         status, data = self.call("GET", "/api/demo", role=server.ROLE_KEYS["zootech"])

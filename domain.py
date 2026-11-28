@@ -284,7 +284,7 @@ def analyze_book(book: dict) -> dict:
             "mother": text(_col(row, ["Мать", "Mother"])), "father": text(_col(row, ["Отец", "Father"])),
             "origin": text(_col(row, ["Происхождение", "Origin"])), "group": group or "Без группы", "groupOriginal": text(group_raw),
             "status": text(_col(row, ["Статус", "Status"])) or "не указан", "note": text(_col(row, ["Примечание", "Note"])),
-            "milk": 0, "fat": 0, "protein": 0, "scc": 0, "sourceSheet": "Реестр", "sourceRow": row.get("_row"), "history": [],
+            "milk": 0, "fat": 0, "protein": 0, "scc": 0, "sourceSheet": row.get("_sourceSheet") or "Реестр", "sourceRow": row.get("_row"), "history": [],
         }
         animal_rows.append(animal)
         if name:
@@ -327,7 +327,7 @@ def analyze_book(book: dict) -> dict:
         return index_by_inv.get(key_text(raw), [])
 
     def add_history(animal: dict, event: dict, sheet: str, raw_row: dict):
-        event["sourceSheet"] = sheet
+        event["sourceSheet"] = raw_row.get("_sourceSheet") or sheet
         event["sourceRow"] = event.get("row", raw_row.get("_row"))
         event["autoCorrected"] = _row_was_corrected(raw_row)
         animal["history"].append(event)

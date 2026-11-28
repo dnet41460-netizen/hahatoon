@@ -218,17 +218,37 @@ class Store:
         with self.Session.begin() as db:
             existing = db.scalar(select(ImportBatch).where(ImportBatch.content_hash == content_hash))
             if existing:
-                snapshot = db.get(AppSnapshot, "import")
-                if snapshot:
-                    snapshot.value = {"batchId": existing.id}
-                else:
-                    db.add(AppSnapshot(key="import", value={"batchId": existing.id}))
-                return False
-            db.query(ImportBatch).delete(synchronize_session=False)
+                active_ref = db.get(AppSnapshot, "import")
+                active_id = active_ref.value.get("batchId") if active_ref and isinstance(active_ref.value, dict) else None
+                if active_id == existing.id:
+                    return False
+                if active_id:
+                    db.query(AnimalEntity).filter(AnimalEntity.import_batch_id == active_id).delete(synchronize_session=False)
+                    db.query(AnimalEvent).filter(AnimalEvent.import_batch_id == active_id).delete(synchronize_session=False)
+                    db.query(InventoryAssignment).filter(InventoryAssignment.import_batch_id == active_id).delete(synchronize_session=False)
+                    db.query(ImportSourceRow).filter(ImportSourceRow.import_batch_id == active_id).delete(synchronize_session=False)
+                batch = existing
+                batch.report = {**(batch.report or {}), "previousBatchId": active_id,
+                                "previousSnapshot": db.get(ImportBatch, active_id).snapshot if active_id and db.get(ImportBatch, active_id) else None,
+                                "previousContentHash": db.get(ImportBatch, active_id).content_hash if active_id and db.get(ImportBatch, active_id) else None}
+                batch.snapshot = value
+            else:
+                active_ref = db.get(AppSnapshot, "import")
+                active_id = active_ref.value.get("batchId") if active_ref and isinstance(active_ref.value, dict) else None
+                previous = db.get(ImportBatch, active_id) if active_id else None
+                if active_id:
+                    db.query(AnimalEntity).filter(AnimalEntity.import_batch_id == active_id).delete(synchronize_session=False)
+                    db.query(AnimalEvent).filter(AnimalEvent.import_batch_id == active_id).delete(synchronize_session=False)
+                    db.query(InventoryAssignment).filter(InventoryAssignment.import_batch_id == active_id).delete(synchronize_session=False)
+                    db.query(ImportSourceRow).filter(ImportSourceRow.import_batch_id == active_id).delete(synchronize_session=False)
             batch = ImportBatch(content_hash=content_hash, source_filename=str(value.get("fileName") or "import.xlsx"),
-                                report=value.get("diagnostics", {}).get("summary", {}), snapshot=value)
-            db.add(batch)
-            db.flush()
+                                report={**value.get("diagnostics", {}).get("summary", {}),
+                                        "previousBatchId": previous.id if active_id and previous else None,
+                                        "previousSnapshot": previous.snapshot if previous else None,
+                                        "previousContentHash": previous.content_hash if previous else None}, snapshot=value) if not existing else existing
+            if not existing:
+                db.add(batch)
+                db.flush()
             snapshot = db.get(AppSnapshot, "import")
             if snapshot:
                 snapshot.value = {"batchId": batch.id}
@@ -267,11 +287,26 @@ class Store:
                     source_row = row.get("_row")
                     if source_row is None:
                         continue
-                    source_rows.append(ImportSourceRow(import_batch_id=batch.id, source_sheet=sheet, source_row=int(source_row),
+                    source_rows.append(ImportSourceRow(import_batch_id=batch.id, source_sheet=str(row.get("_sourceSheet") or sheet), source_row=int(source_row),
                                                        automatically_corrected=_row_was_corrected(sheet, row), raw_data=row))
                     if len(source_rows) >= 2000:
                         flush_buffer(source_rows)
             flush_buffer(source_rows)
+        return True
+
+    def rollback_import(self) -> bool:
+        with self.Session() as db:
+            active_ref = db.get(AppSnapshot, "import")
+            active_id = active_ref.value.get("batchId") if active_ref and isinstance(active_ref.value, dict) else None
+            active = db.get(ImportBatch, active_id) if active_id else None
+            if not active or not active.report.get("previousSnapshot"):
+                return False
+            previous_snapshot = active.report["previousSnapshot"]
+            previous_hash = active.report.get("previousContentHash")
+        with self.Session.begin() as db:
+            db.query(ImportBatch).delete(synchronize_session=False)
+            db.query(AppSnapshot).filter(AppSnapshot.key == "import").delete(synchronize_session=False)
+        self.save_import(previous_snapshot, previous_hash)
         return True
 
     def get_import(self) -> dict | None:
@@ -290,8 +325,11 @@ class Store:
         with self.Session() as db:
             batch_id = db.get(AppSnapshot, "import")
             batch = db.get(ImportBatch, batch_id.value.get("batchId")) if batch_id and batch_id.value.get("batchId") else None
+            if not batch:
+                return {}
+            summary = {key: value for key, value in (batch.report or {}).items() if key not in {"previousSnapshot", "previousContentHash", "previousBatchId"}}
             return {"batchId": batch.id, "fileName": batch.source_filename, "importedAt": _iso(batch.imported_at),
-                    "contentHash": batch.content_hash, "summary": batch.report} if batch else {}
+                    "contentHash": batch.content_hash, "canRollback": bool(batch.report.get("previousSnapshot")), "summary": summary}
 
     def save_animal(self, animal: dict, role: str, action: str, changes: dict | None = None) -> dict:
         now = utc_now()
