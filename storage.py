@@ -21,6 +21,14 @@ from db_models import (AnimalEntity, AnimalEvent, AppSnapshot, AuditEntry, Audit
 ROOT = Path(__file__).resolve().parent
 
 
+def _default_database() -> Path | str:
+    # Free Render demo instances have ephemeral storage, so keep the demo
+    # self-contained even if an old PostgreSQL URL is still configured there.
+    if os.environ.get("RENDER") and os.environ.get("BOVIID_DEMO") == "1":
+        return Path("/tmp/boviid.sqlite3")
+    return os.environ.get("BOVIID_DATABASE_URL") or ROOT / ".boviid" / "boviid.sqlite3"
+
+
 def _audit_digest(entry: AuditEntry, previous: str) -> str:
     created = entry.created_at
     if isinstance(created, str):
@@ -57,7 +65,7 @@ def _read_source_metadata(event: dict) -> tuple[str | None, int | None, bool]:
 
 class Store:
     def __init__(self, database: Path | str | None = None):
-        database = database or os.environ.get("BOVIID_DATABASE_URL") or ROOT / ".boviid" / "boviid.sqlite3"
+        database = database or _default_database()
         if isinstance(database, Path) or (isinstance(database, str) and "://" not in database):
             path = Path(database).resolve()
             path.parent.mkdir(parents=True, exist_ok=True)

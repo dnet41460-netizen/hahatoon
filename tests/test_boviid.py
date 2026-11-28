@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 import domain
 import server
+import storage
 from demo_data import demo_result
 from storage import Store
 from db_models import AnimalEntity, AuditEntry
@@ -22,6 +23,14 @@ ROLE_USERS = {server.ROLE_KEYS[key]: key for key in ("zootech", "vet", "operator
 
 
 class StorageUrlTests(unittest.TestCase):
+    def test_render_demo_uses_ephemeral_sqlite_even_with_postgres_url(self):
+        with patch.dict(os.environ, {
+            "RENDER": "true",
+            "BOVIID_DEMO": "1",
+            "BOVIID_DATABASE_URL": "postgresql://unavailable.invalid/boviid",
+        }):
+            self.assertEqual(storage._default_database(), Path("/tmp/boviid.sqlite3"))
+
     def test_store_accepts_sqlalchemy_url_string(self):
         with tempfile.TemporaryDirectory() as directory:
             database_path = Path(directory) / "url.sqlite3"

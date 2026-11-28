@@ -15,3 +15,8 @@ services:
         generateValue: true
       - key: BOVIID_DATABASE_URL
         value: sqlite:////tmp/boviid.sqlite3
+databases:
+  - name: boviid-db
+    plan: free
+    databaseName: boviid
+    user: boviid
