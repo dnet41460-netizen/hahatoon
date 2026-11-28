@@ -42,7 +42,7 @@ const QUALITY_TYPES={
   unrecognizedVariants:{label:'Неизвестные варианты справочников',description:'Новые значения не подменялись автоматически; проверьте и сопоставьте их вручную.',rows:d=>Object.entries(d.unrecognizedVariants||{}).flatMap(([field,items])=>items.map(x=>({...x,field})))},
 };
 
-const state={user:null,role:'\u0417\u043e\u043e\u0442\u0435\u0445\u043d\u0438\u043a',animals:[...SAMPLE_ANIMALS],book:null,diagnostics:null,audit:[],records:{},isDemo:false,search:'',page:1,pageSize:15,qualityFilter:'all',taskFilter:'all',milkRange:7,herdScope:'active'};
+const state={user:null,role:'\u0417\u043e\u043e\u0442\u0435\u0445\u043d\u0438\u043a',animals:[...SAMPLE_ANIMALS],book:null,diagnostics:null,audit:[],records:{},summary:null,isDemo:false,search:'',page:1,pageSize:15,qualityFilter:'all',taskFilter:'all',milkRange:7,herdScope:'active'};
 let toastTimer=null,pendingEvent=null,modalReturnFocus=null;
 const $=(selector,root=document)=>root.querySelector(selector);
 const $$=(selector,root=document)=>[...root.querySelectorAll(selector)];
@@ -68,7 +68,7 @@ async function request(url,options={}){
 }
 function applyServerState(data){
   state.book=data.imported?data:null;state.animals=(data.animals&&data.animals.length)?data.animals:[...SAMPLE_ANIMALS];
-  state.diagnostics=data.diagnostics||null;state.audit=data.audit||[];state.records=data.records||{};state.isDemo=Boolean(data.isDemo||String(data.fileName||'').includes('Встроенный сценарий'));
+  state.diagnostics=data.diagnostics||null;state.audit=data.audit||[];state.records=data.records||{};state.summary=data.summary||null;state.isDemo=Boolean(data.isDemo||String(data.fileName||'').includes('Встроенный сценарий'));
   if(data.imported){$('#demoBanner').classList.remove('hidden');const title=state.isDemo?'Встроенный сценарий с аномалиями':'Книга загружена';$('#demoBanner b').textContent=title;$('#demoBanner small').textContent=state.isDemo?'Вымышленные строки показывают, как система находит спорные даты, номера и связи.':'Данные сохранены локально. Проверьте предупреждения импорта перед работой.';$('#loadDemoButton').textContent=state.isDemo?'Заново открыть сценарий':'Открыть сценарий проверки'}
   else{$('#demoBanner').classList.remove('hidden');$('#demoBanner b').textContent='Демонстрационный набор';$('#demoBanner small').textContent='Вымышленные карточки. Импортируйте книгу или откройте встроенный сценарий с ошибками данных.'}
   renderAll();if(data.imported)renderImportResult(data);
@@ -92,6 +92,7 @@ async function logout(){await request('/api/logout',{method:'POST',body:'{}'});s
 async function bootstrapAuth(){try{const user=await request('/api/me');setUser(user);await loadPersistedState()}catch{state.user=null;$('.app-shell').classList.add('hidden');$('#loginScreen').classList.remove('hidden')}}
 function renderPermissions(){
   const canMaster=state.role==='Зоотехник';
+  $$('[data-view="import"]').forEach(el=>el.classList.toggle('hidden',state.role==='Руководитель'));
   ['#addAnimalButton','#addAnimalButton2'].forEach(s=>{const el=$(s);if(el)el.classList.toggle('hidden',!canMaster)});
   const actionNames={'Зоотехник':'＋ Новая запись зоотехника','Ветеринар':'＋ Новая ветзапись','Оператор':'＋ Новая запись оператора','Руководитель':'Только просмотр'};
   $('#addTaskButton').textContent=actionNames[state.role];$('#addTaskButton').title=ROLE_TYPES[state.role].length?`Доступно: ${ROLE_TYPES[state.role].map(x=>TYPE_LABELS[x]).join(', ')}`:'Для создания записей выберите профиль специалиста';
@@ -101,20 +102,17 @@ function renderPermissions(){
   const taskFilter=$('#taskFilter');if(taskFilter){const selected=state.taskFilter;taskFilter.innerHTML=filterOptions.map(([value,label])=>`<option value="${value}">${label}</option>`).join('');taskFilter.value=filterOptions.some(([value])=>value===selected)?selected:'all';state.taskFilter=taskFilter.value}
 }
 
-function groupCounts(){const out={};for(const animal of state.animals){if(state.herdScope==='active'&&clean(animal.status)!=='в стаде')continue;const group=animal.group||'Без группы';out[group]=(out[group]||0)+1}return out}
+function groupCounts(){if(state.herdScope==='active'&&state.summary?.groups)return state.summary.groups;const out={};for(const animal of state.animals){if(state.herdScope==='active'&&clean(animal.status)!=='\u0432 \u0441\u0442\u0430\u0434\u0435')continue;const group=animal.group||'\u0411\u0435\u0437 \u0433\u0440\u0443\u043f\u043f\u044b';out[group]=(out[group]||0)+1}return out}
 function currentHerd(){return state.animals.filter(a=>clean(a.status)==='в стаде')}
 function qualityTotal(){const summary=state.diagnostics?.summary;if(!summary)return null;return ['dateReview','injReview','inventoryCollisions','ambiguousVetLinks','milkAnomalies','missingUltrasound','calvesMissingRegistry','unlinkedExits','unlinkedMovements'].reduce((sum,key)=>sum+(summary[key]||0),0)}
 function milkSeries(){
-  if(!state.book)return {average:32.1,fat:3.86,protein:3.27,series:[31,32,30.6,32.8,31.7,33.1,32.1],labels:['11 ноя','12 ноя','13 ноя','14 ноя','15 ноя','16 ноя','17 ноя']};
-  const rows=state.book.sheets?.['Контрольные дойки']?.rows||[];const collisionIds=new Set((state.diagnostics?.inventoryCollisions||[]).map(x=>String(x.inventory)));
-  const uniqueByDate=new Map(),latestByAnimal=new Map();
-  for(const row of rows){const id=String(row['Animal ID']??row['Инв. №']??'').replace(/\.0$/,'');if(!id||collisionIds.has(id))continue;const rawDate=row['Test date']??row['Дата'];const date=normalizeClientDate(rawDate);const milk=num(row['Milk (kg)']??row['Удой']);if(!date||milk===null||milk<=0||milk>=80||milk===99.9)continue;
-    const fat=num(row['Fat (%)']??row['Жир']),protein=num(row['Protein (%)']??row['Белок']);const prev=latestByAnimal.get(id);if(!prev||date>prev.date)latestByAnimal.set(id,{date,milk,fat,protein});
-    if(!uniqueByDate.has(date))uniqueByDate.set(date,[]);uniqueByDate.get(date).push(milk);
-  }
-  const latest=[...latestByAnimal.values()];const avg=k=>{const list=latest.map(x=>x[k]).filter(x=>typeof x==='number'&&x>0);return list.length?list.reduce((a,b)=>a+b,0)/list.length:0};
-  const dated=[...uniqueByDate.entries()].sort((a,b)=>a[0].localeCompare(b[0])).slice(-state.milkRange);
-  return {average:avg('milk'),fat:avg('fat'),protein:avg('protein'),series:dated.map(([,values])=>values.reduce((a,b)=>a+b,0)/values.length),labels:dated.map(([date])=>new Date(date+'T00:00:00').toLocaleDateString('ru-RU',{day:'2-digit',month:'short'}))};
+  const sheets=state.book?.sheets||{};const sheet=Object.entries(sheets).find(([name])=>name.toLocaleLowerCase('ru').includes('\u0434\u043e\u0439'))?.[1];const rows=sheet?.rows||[];
+  const value=(row,terms)=>{const entry=Object.entries(row).find(([key])=>terms.some(term=>key.toLocaleLowerCase('ru').includes(term)));return entry?.[1]};
+  const collisions=new Set((state.diagnostics?.inventoryCollisions||[]).map(x=>String(x.inventory)));
+  const valid=[];
+  for(const row of rows){const id=String(value(row,['animal id','\u0438\u043d\u0432'])??'').replace(/\.0$/,'');const date=normalizeClientDate(value(row,['test date','\u0434\u0430\u0442\u0430']));const milk=num(value(row,['milk','\u0443\u0434\u043e\u0439']));if(!date||milk===null||milk<=0||milk>=80||milk===99.9||collisions.has(id))continue;valid.push({id,date,milk,fat:num(value(row,['fat','\u0436\u0438\u0440'])),protein:num(value(row,['protein','\u0431\u0435\u043b\u043e\u043a']))})}
+  const allDates=[...new Set(valid.map(row=>row.date))].sort();const latest=allDates.at(-1);const start=latest?new Date(new Date(latest+'T00:00:00Z').getTime()-(state.milkRange-1)*86400000).toISOString().slice(0,10):'';const dates=allDates.filter(date=>date>=start);const selectedDates=new Set(dates);const selected=valid.filter(row=>selectedDates.has(row.date));const avg=key=>{const list=selected.map(row=>row[key]).filter(value=>value!==null&&value>0);return list.length?list.reduce((a,b)=>a+b,0)/list.length:0};
+  return {average:avg('milk'),fat:avg('fat'),protein:avg('protein'),series:dates.map(date=>{const values=selected.filter(row=>row.date===date).map(row=>row.milk);return values.reduce((a,b)=>a+b,0)/values.length}),labels:dates.map(date=>new Date(date+'T00:00:00').toLocaleDateString('ru-RU',{day:'2-digit',month:'short'}))};
 }
 function normalizeClientDate(value){
   if(value===null||value===undefined||value==='')return'';
@@ -125,13 +123,15 @@ function normalizeClientDate(value){
   const d=new Date(s);return Number.isNaN(+d)?'':d.toISOString().slice(0,10);
 }
 function renderDonut(groups){
-  const entries=Object.entries(groups).sort((a,b)=>b[1]-a[1]).slice(0,5);const colors=['#3e7957','#75a576','#b5ca93','#d6dfc4','#a7b5ab'];const total=entries.reduce((s,x)=>s+x[1],0);
-  let point=0;const parts=entries.map(([,count],i)=>{const start=point;point+=total?count/total*100:0;return `${colors[i]} ${start.toFixed(2)}% ${point.toFixed(2)}%`});
+  const all=Object.entries(groups).sort((a,b)=>b[1]-a[1]);const shown=all.slice(0,5);const remainder=all.slice(5).reduce((sum,item)=>sum+item[1],0);if(remainder)shown.push(['\u0414\u0440\u0443\u0433\u0438\u0435',remainder]);
+  const colors=['#3e7957','#75a576','#b5ca93','#d6dfc4','#a7b5ab','#8d9f91'];const total=all.reduce((sum,item)=>sum+item[1],0);let point=0;
+  const parts=shown.map(([,count],i)=>{const start=point;point+=total?count/total*100:0;return `${colors[i%colors.length]} ${start.toFixed(2)}% ${point.toFixed(2)}%`});
   $('#herdDonut').style.background=parts.length?`conic-gradient(${parts.join(',')})`:'#e8ede8';$('#donutTotal').textContent=fmt(total);
-  $('#herdLegend').innerHTML=entries.map(([name,count],i)=>`<div class="legend-item"><i class="legend-swatch" style="background:${colors[i]}"></i><span>${esc(name)}</span><b>${fmt(count)}</b></div>`).join('')||'<span class="muted">Нет данных о группах</span>';
+  $('#herdLegend').innerHTML=shown.map(([name,count],i)=>`<div class="legend-item"><i class="legend-swatch" style="background:${colors[i%colors.length]}"></i><span>${esc(name)}</span><b>${fmt(count)}</b></div>`).join('')||'<span class="muted">\u041d\u0435\u0442 \u0434\u0430\u043d\u043d\u044b\u0445 \u043e \u0441\u0442\u0430\u0434\u0435</span>';
 }
 function drawMilkChart(info){
-  const values=info.series.length?info.series:[0],w=560,h=120,p=8,min=Math.min(...values)-1,max=Math.max(...values)+1||1;
+  if(!info.series.length){$('#milkChart').innerHTML='<div class="empty-state">Нет доек за выбранный период.</div>';$('#milkAxis').innerHTML='';return}
+  const values=info.series,w=560,h=120,p=8,min=Math.min(...values)-1,max=Math.max(...values)+1||1;
   const pts=values.map((v,i)=>[values.length===1?w/2:p+i*(w-2*p)/(values.length-1),h-p-(v-min)/(max-min)*(h-2*p)]);
   const line=pts.map((pt,i)=>(i?'L':'M')+pt[0].toFixed(1)+' '+pt[1].toFixed(1)).join(' ');const area=`${line} L ${pts.at(-1)[0]} ${h} L ${pts[0][0]} ${h} Z`;
   const grid=[26,58,90].map(y=>`<line x1="0" y1="${y}" x2="${w}" y2="${y}" stroke="#e7ece7" stroke-dasharray="2 5"/>`).join('');
@@ -156,12 +156,12 @@ function renderDashboard(){
   $('#todayDate').textContent=new Date().toLocaleDateString('ru-RU',{day:'numeric',month:'long'}).toLocaleUpperCase('ru');
   renderDonut(groups);drawMilkChart(milk);renderEvents();renderAttention();renderGroupBars(groups);renderDataQuality();
 }
-function renderGroupBars(groups){const rows=Object.entries(groups).sort((a,b)=>b[1]-a[1]).slice(0,8),max=Math.max(1,...rows.map(x=>x[1]));$('#groupBars').innerHTML=rows.map(([group,count])=>`<div class="group-bar-row"><span>${esc(group)}</span><span class="group-bar-track"><i class="group-bar-fill" style="width:${count/max*100}%"></i></span><b>${fmt(count)}</b></div>`).join('')||'<p class="muted">Нет сведений о группах.</p>'}
+function renderGroupBars(groups){const all=Object.entries(groups).sort((a,b)=>b[1]-a[1]);const rows=all.slice(0,7);const remainder=all.slice(7).reduce((sum,item)=>sum+item[1],0);if(remainder)rows.push(['\u0414\u0440\u0443\u0433\u0438\u0435',remainder]);const max=Math.max(1,...rows.map(x=>x[1]));$('#groupBars').innerHTML=rows.map(([group,count])=>`<div class="group-bar-row"><span>${esc(group)}</span><span class="group-bar-track"><i class="group-bar-fill" style="width:${count/max*100}%"></i></span><b>${fmt(count)}</b></div>`).join('')||'<p class="muted">\u041d\u0435\u0442 \u0441\u0432\u0435\u0434\u0435\u043d\u0438\u0439 \u043e \u0433\u0440\u0443\u043f\u043f\u0430\u0445.</p>'}
 function renderDataQuality(){
-  const required=state.animals.length?Math.round(state.animals.filter(a=>a.inj&&a.birth&&a.breed&&a.history?.length).length/state.animals.length*100):0;
-  $('#analyticsQuality').innerHTML=state.animals.length?`${required}<small>%</small>`:'—';
-  const rows=[['ИНЖ',state.animals.filter(a=>a.injStatus==='requires_review').length],['Дата рождения',state.animals.filter(a=>a.birthStatus==='review'||a.birthStatus==='invalid').length],['История событий',state.animals.filter(a=>!a.history?.length).length],['Связь с родителями',state.animals.filter(a=>!a.mother&&!a.father&&!a.origin).length]];
-  $('#dataQualityList').innerHTML=rows.map(([label,count])=>`<div class="quality-row"><span>${esc(label)}</span><span class="quality-track"><i style="width:${state.animals.length?Math.max(2,100-count/state.animals.length*100):0}%"></i></span><b>${fmt(count)}</b></div>`).join('');
+  const required=state.summary?.passportCompletenessPercent??(state.animals.length?Math.round(state.animals.filter(a=>a.inj&&a.birth&&a.breed&&a.history?.length).length/state.animals.length*100):0);
+  $('#analyticsQuality').innerHTML=state.animals.length?`${required}<small>%</small>`:'\u2014';
+  const rows=[['\u0418\u041d\u0416',state.animals.filter(a=>a.injStatus==='requires_review').length],['\u0414\u0430\u0442\u0430 \u0440\u043e\u0436\u0434\u0435\u043d\u0438\u044f',state.animals.filter(a=>a.birthStatus==='review'||a.birthStatus==='invalid').length],['\u0418\u0441\u0442\u043e\u0440\u0438\u044f \u0441\u043e\u0431\u044b\u0442\u0438\u0439',state.animals.filter(a=>!a.history?.length).length],['\u0421\u0432\u044f\u0437\u044c \u0441 \u0440\u043e\u0434\u0438\u0442\u0435\u043b\u044f\u043c\u0438',state.animals.filter(a=>!a.mother&&!a.father&&!a.origin).length]];
+  $('#dataQualityList').innerHTML=rows.map(([label,count])=>`<div class="quality-row"><span>${esc(label)}</span><span class="quality-track"><i style="width:${state.animals.length?count/state.animals.length*100:0}%"></i></span><b>${fmt(count)}</b></div>`).join('');
 }
 function getTasks(){
   const tasks=[];const d=state.diagnostics;if(!d)return [];

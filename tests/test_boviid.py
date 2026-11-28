@@ -154,6 +154,12 @@ class ApiTests(unittest.TestCase):
         status, data = self.call("GET", "/api/demo", role=server.ROLE_KEYS["zootech"])
         self.assertEqual(status, 200)
         self.assertEqual(data["diagnostics"]["summary"]["inventoryCollisions"], 1)
+        summary = data["summary"]
+        self.assertEqual(summary["animalsTotal"], len(data["animals"]))
+        self.assertEqual(sum(summary["groups"].values()), summary["activeHerd"])
+        complete = sum(bool(a.get("inj") and a.get("birth") and a.get("breed") and a.get("history")) for a in data["animals"])
+        self.assertEqual(summary["completePassports"], complete)
+        self.assertEqual(summary["incompletePassports"] + summary["completePassports"], summary["animalsTotal"])
         uid = data["animals"][0]["uid"]
 
         denied, _ = self.call("POST", "/api/animals", {"id":"9100","name":"Отказ"}, role="Ветеринар")

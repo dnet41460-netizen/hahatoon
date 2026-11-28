@@ -45,7 +45,7 @@
 
       <div class="sidebar-bottom">
         <div class="help-card"><span class="help-icon">✳</span><b>Всё о животном — в одном месте</b><p>Откройте карточку по инвентарному номеру и посмотрите полную историю.</p><button data-view="animals">Открыть реестр <span>↗</span></button></div>
-        <div class="user-card"><span class="user-avatar" id="userAvatar">??</span><span><b id="userName">??????? ?.</b><small id="userRoleLabel"></small></span><button class="more-button" id="logoutButton" aria-label="?????">?</button></div>
+        <div class="user-card"><span class="user-avatar" id="userAvatar">&#1040;&#1050;</span><span><b id="userName">&#1040;&#1081;&#1075;&#1077;&#1088;&#1080;&#1084; &#1050;.</b><small id="userRoleLabel"></small></span><button class="more-button" id="logoutButton" aria-label="&#1042;&#1099;&#1081;&#1090;&#1080;">&#10162;</button></div>
       </div>
     </aside>
 
@@ -81,7 +81,7 @@
           </section>
           <section class="panel milk-panel">
             <div class="panel-heading"><div><h2>Динамика удоя</h2><p>Средний суточный удой, кг на корову</p></div><select class="period-button" id="milkPeriod" aria-label="Период графика"><option value="7">7 дней</option><option value="30">30 дней</option><option value="90">90 дней</option></select></div>
-            <div class="chart-summary"><strong id="chartMilkValue">31,4 <small>кг</small></strong><span class="trend-up">↗ 1,8% <small>к прошлой неделе</small></span></div>
+            <div class="chart-summary"><strong id="chartMilkValue">&#8212;</strong></div>
             <div class="line-chart" id="milkChart" aria-label="График удоя за последние семь дней"></div>
         <div class="chart-x-axis" id="milkAxis"><span>—</span><span>—</span><span>—</span><span>—</span><span>—</span><span>—</span><span>—</span></div>
           </section>
@@ -107,7 +107,12 @@
 
       <section class="view" id="view-analytics">
         <div class="page-heading compact-heading"><div><div class="eyebrow">ПОКАЗАТЕЛИ КОМПЛЕКСА</div><h1>Аналитика</h1><p class="heading-sub">Сводные показатели и качество данных по стаду.</p></div><div class="heading-actions"><button class="button button-light" id="analyticsExport">↓ Скачать сводку</button></div></div>
-        <div class="metric-grid analytics-metrics"><article class="metric-card"><div class="metric-top"><span>Средний удой</span><span class="metric-icon icon-blue">◉</span></div><div class="metric-value" id="analyticsMilk">31,4<small> кг</small></div><div class="metric-foot"><span class="trend-up">↗ 1,8%</span><span>за последнюю неделю</span></div></article><article class="metric-card"><div class="metric-top"><span>Средний жир</span><span class="metric-icon icon-amber">◌</span></div><div class="metric-value" id="analyticsFat">3,82<small>%</small></div><div class="metric-foot"><span class="foot-label">По последнему контролю</span></div></article><article class="metric-card"><div class="metric-top"><span>Средний белок</span><span class="metric-icon icon-violet">◌</span></div><div class="metric-value" id="analyticsProtein">3,24<small>%</small></div><div class="metric-foot"><span class="foot-label">По последнему контролю</span></div></article><article class="metric-card"><div class="metric-top"><span>Качество данных</span><span class="metric-icon metric-icon-ok">✓</span></div><div class="metric-value" id="analyticsQuality">93<small>%</small></div><div class="metric-foot"><span class="trend-good">↗ 4,2%</span><span>за последние 30 дней</span></div></article></div>
+        <div class="metric-grid analytics-metrics">
+          <article class="metric-card"><div class="metric-top"><span>&#1057;&#1088;&#1077;&#1076;&#1085;&#1080;&#1081; &#1091;&#1076;&#1086;&#1081;</span><span class="metric-icon icon-blue">&#9673;</span></div><div class="metric-value" id="analyticsMilk">&#8212;</div><div class="metric-foot"><span class="foot-label">&#1055;&#1086; &#1074;&#1099;&#1073;&#1088;&#1072;&#1085;&#1085;&#1086;&#1084;&#1091; &#1087;&#1077;&#1088;&#1080;&#1086;&#1076;&#1091;</span></div></article>
+          <article class="metric-card"><div class="metric-top"><span>&#1057;&#1088;&#1077;&#1076;&#1085;&#1080;&#1081; &#1078;&#1080;&#1088;</span><span class="metric-icon icon-amber">&#9675;</span></div><div class="metric-value" id="analyticsFat">&#8212;</div><div class="metric-foot"><span class="foot-label">&#1055;&#1086; &#1074;&#1099;&#1073;&#1088;&#1072;&#1085;&#1085;&#1086;&#1084;&#1091; &#1087;&#1077;&#1088;&#1080;&#1086;&#1076;&#1091;</span></div></article>
+          <article class="metric-card"><div class="metric-top"><span>&#1057;&#1088;&#1077;&#1076;&#1085;&#1080;&#1081; &#1073;&#1077;&#1083;&#1086;&#1082;</span><span class="metric-icon icon-violet">&#9675;</span></div><div class="metric-value" id="analyticsProtein">&#8212;</div><div class="metric-foot"><span class="foot-label">&#1055;&#1086; &#1074;&#1099;&#1073;&#1088;&#1072;&#1085;&#1085;&#1086;&#1084;&#1091; &#1087;&#1077;&#1088;&#1080;&#1086;&#1076;&#1091;</span></div></article>
+          <article class="metric-card"><div class="metric-top"><span>&#1055;&#1086;&#1083;&#1085;&#1086;&#1090;&#1072; &#1087;&#1072;&#1089;&#1087;&#1086;&#1088;&#1090;&#1086;&#1074;</span><span class="metric-icon metric-icon-ok">&#10003;</span></div><div class="metric-value" id="analyticsQuality">&#8212;</div><div class="metric-foot"><span class="foot-label">&#1055;&#1086;&#1083;&#1085;&#1099;&#1077; &#1087;&#1072;&#1089;&#1087;&#1086;&#1088;&#1090;&#1072;</span></div></article>
+        </div>
         <div class="content-grid analytics-grid"><section class="panel"><div class="panel-heading"><div><h2>Стадо по группам</h2><p>Численность и доля животных</p></div></div><div id="groupBars" class="group-bars"></div></section><section class="panel"><div class="panel-heading"><div><h2>Полнота цифровых паспортов</h2><p>Каких сведений не хватает</p></div></div><div id="dataQualityList" class="quality-list"></div></section></div>
       </section>
 

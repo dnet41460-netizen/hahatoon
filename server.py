@@ -26,7 +26,7 @@ DEMO_ACCOUNTS = [
     {"username": "zootech", "password": "boviid123", "display_name": "Айгерим К.", "role": "zootech"},
     {"username": "vet", "password": "boviid123", "display_name": "Ержан С.", "role": "vet"},
     {"username": "operator", "password": "boviid123", "display_name": "Дана М.", "role": "operator"},
-    {"username": "manager", "password": "boviid123", "display_name": "Айгерим К.", "role": "manager"},
+    {"username": "manager", "password": "boviid123", "display_name": "Нурлан Б.", "role": "manager"},
 ]
 
 
@@ -507,7 +507,15 @@ def merge_persisted_state(imported: dict) -> dict:
     diagnostics.setdefault("summary", {})["ambiguousVetLinks"] = len(unresolved_rows)
     diagnostics["summary"]["resolvedVetLinks"] = len(resolved_rows)
     diagnostics["summary"]["unresolvedVetLinks"] = len(unresolved_rows)
-    return {**imported, "imported": bool(imported.get("sheets")), "animals": animals, "records": record_map, "audit": STORE.audit(), "diagnostics": diagnostics, "importReport": STORE.import_report()}
+    active = [a for a in animals if str(a.get("status") or "").strip().casefold() == "в стаде"]
+    groups = {}
+    for animal in active:
+        group = str(animal.get("group") or "Без группы").strip() or "Без группы"
+        groups[group] = groups.get(group, 0) + 1
+    complete = sum(bool(a.get("inj") and a.get("birth") and a.get("breed") and a.get("history")) for a in animals)
+    return {**imported, "imported": bool(imported.get("sheets")), "animals": animals, "records": record_map, "audit": STORE.audit(), "diagnostics": diagnostics, "importReport": STORE.import_report(),
+            "summary": {"animalsTotal": len(animals), "activeHerd": len(active), "groups": groups, "completePassports": complete,
+                        "incompletePassports": len(animals) - complete, "passportCompletenessPercent": round(complete / len(animals) * 100) if animals else 0}}
 
 
 def main():
