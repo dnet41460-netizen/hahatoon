@@ -173,3 +173,11 @@ class UserSession(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("demo_users.id", ondelete="CASCADE"), index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class PublicPassportLink(Base):
+    __tablename__ = "public_passport_links"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    animal_uid: Mapped[str] = mapped_column(ForeignKey("animals.uid", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

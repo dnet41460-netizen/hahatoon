@@ -14,7 +14,7 @@ from sqlalchemy import URL, create_engine, event, func, inspect, select
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
-from db_models import (AnimalEntity, AnimalEvent, AppSnapshot, AuditEntry, AuditHead, DemoUser,
+from db_models import (AnimalEntity, AnimalEvent, AppSnapshot, AuditEntry, AuditHead, DemoUser, PublicPassportLink,
                        ImportBatch, ImportSourceRow, InventoryAssignment, LinkResolution, TaskResolution,
                        UserSession, utc_now)
 
@@ -335,6 +335,16 @@ class Store:
         with self.Session() as db:
             rows = db.scalars(select(AnimalEvent).where(AnimalEvent.animal_uid == uid).order_by(AnimalEvent.event_date, AnimalEvent.id)).all()
             return [row.payload for row in rows]
+
+    def replace_public_passport_link(self, uid: str, token_hash: str) -> None:
+        with self.Session.begin() as db:
+            db.query(PublicPassportLink).filter_by(animal_uid=uid).delete(synchronize_session=False)
+            db.add(PublicPassportLink(token_hash=token_hash, animal_uid=uid, created_at=utc_now()))
+
+    def public_passport_uid(self, token_hash: str) -> str | None:
+        with self.Session() as db:
+            link = db.get(PublicPassportLink, token_hash)
+            return link.animal_uid if link else None
 
     def get_record(self, record_id: int) -> dict | None:
         with self.Session() as db:

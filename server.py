@@ -9,6 +9,10 @@ import uuid
 import secrets
 import hmac
 import os
+import html
+import time
+from collections import defaultdict, deque
+from io import BytesIO
 from datetime import datetime, timezone
 from datetime import date as calendar_date
 from datetime import timedelta
@@ -37,6 +41,7 @@ def local_secret_key() -> str:
 SECRET_KEY = os.environ.get("BOVIID_SECRET_KEY") or local_secret_key()
 BUILD_VERSION = os.environ.get("BOVIID_BUILD_VERSION") or os.environ.get("RENDER_GIT_COMMIT", "dev")
 COOKIE_SECURE = ENVIRONMENT == "production" or os.environ.get("BOVIID_COOKIE_SECURE", "0").strip() == "1"
+PUBLIC_HITS: dict[str, deque] = defaultdict(deque)
 
 def session_hash(token: str) -> str:
     return hmac.new(SECRET_KEY.encode("utf-8"), token.encode("ascii", "ignore"), hashlib.sha256).hexdigest()
@@ -95,7 +100,7 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
     def log_message(self, fmt, *args):
-        print("[BoviID] " + (fmt % args))
+        print("[BoviID] " + re.sub(r"/verify/[A-Za-z0-9_-]{43}(?:/qr)?", "/verify/[redacted]", fmt % args))
 
     def end_headers(self):
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -106,7 +111,15 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
-        if path in ("/health", "/api/health"):
+        public_match = re.fullmatch(r"/verify/([A-Za-z0-9_-]{43})(/qr)?", path)
+        if public_match:
+            if not self.allow_public_request():
+                self.send_json(429, {"error": "Too many requests"})
+            elif public_match.group(2):
+                self.handle_public_qr(public_match.group(1))
+            else:
+                self.handle_public_passport(public_match.group(1))
+        elif path in ("/health", "/api/health"):
             try:
                 from sqlalchemy import text
                 with STORE.engine.connect() as connection:
@@ -165,6 +178,95 @@ class Handler(SimpleHTTPRequestHandler):
                 self.path = "/index.html"
             super().do_GET()
 
+    def allow_public_request(self) -> bool:
+        now = time.monotonic()
+        hits = PUBLIC_HITS[self.client_address[0]]
+        while hits and now - hits[0] > 60:
+            hits.popleft()
+        if len(hits) >= 30:
+            return False
+        hits.append(now)
+        return True
+
+    def handle_public_link(self, uid: str):
+        user = self.current_user()
+        if not user:
+            self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
+            return
+        if user.role == "manager":
+            self.send_json(403, {"error": "\u0420\u0443\u043a\u043e\u0432\u043e\u0434\u0438\u0442\u0435\u043b\u044c \u043c\u043e\u0436\u0435\u0442 \u0442\u043e\u043b\u044c\u043a\u043e \u043f\u0440\u043e\u0441\u043c\u0430\u0442\u0440\u0438\u0432\u0430\u0442\u044c \u0434\u0430\u043d\u043d\u044b\u0435"})
+            return
+        if not any(item.get("uid") == uid for item in current_animals()):
+            self.send_json(404, {"error": "\u041f\u0430\u0441\u043f\u043e\u0440\u0442 \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d"})
+            return
+        token = secrets.token_urlsafe(32)
+        STORE.replace_public_passport_link(uid, hashlib.sha256(token.encode("ascii")).hexdigest())
+        self.send_json(201, {"url": f"/verify/{token}", "qrUrl": f"/verify/{token}/qr"})
+
+    def public_passport_data(self, token: str) -> dict | None:
+        uid = STORE.public_passport_uid(hashlib.sha256(token.encode("ascii")).hexdigest())
+        animal = next((item for item in current_animals() if item.get("uid") == uid), None) if uid else None
+        if not animal:
+            return None
+        history = animal.get("history") or STORE.animal_history(uid)
+        try:
+            validity = int(json.loads((ROOT / "data" / "rules.json").read_text(encoding="utf-8")).get("vaccinationValidityDays", 365))
+        except (OSError, ValueError, TypeError):
+            validity = 365
+        today, vaccines = calendar_date.today(), []
+        for event in history:
+            if event.get("type") != "vaccine":
+                continue
+            normalized = normalize_date(event.get("date"))
+            date_value = normalized.get("value") or ""
+            try:
+                active = 0 <= (today - calendar_date.fromisoformat(date_value)).days <= validity
+            except ValueError:
+                active = False
+            vaccines.append({"date": date_value, "name": str(event.get("activity") or event.get("title") or "\u0412\u0430\u043a\u0446\u0438\u043d\u0430\u0446\u0438\u044f"), "active": active})
+        vaccines.sort(key=lambda item: item["date"], reverse=True)
+        payload = {"inj": animal.get("inj") or "", "breed": animal.get("breed") or "", "birth": animal.get("birth") or "",
+                   "mother": animal.get("mother") or "", "father": animal.get("father") or "",
+                   "vaccinations": vaccines, "status": animal.get("status") or ""}
+        canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        payload["fingerprint"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        return payload
+
+    def handle_public_passport(self, token: str):
+        data = self.public_passport_data(token)
+        if not data:
+            self.send_error(404)
+            return
+        esc = lambda value: html.escape(str(value or ""), quote=True)
+        vaccine_rows = "".join(f"<li>{esc(item['date'])} · {esc(item['name'])} — {('\u0434\u0435\u0439\u0441\u0442\u0432\u0443\u0435\u0442' if item['active'] else '\u043d\u0435 \u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0436\u0434\u0435\u043d\u0430')}</li>" for item in data["vaccinations"])
+        labels = {"inj": "\u0418\u041d\u0416", "breed": "\u041f\u043e\u0440\u043e\u0434\u0430", "birth": "\u0414\u0430\u0442\u0430 \u0440\u043e\u0436\u0434\u0435\u043d\u0438\u044f", "mother": "\u041c\u0430\u0442\u044c", "father": "\u041e\u0442\u0435\u0446", "status": "\u0421\u0442\u0430\u0442\u0443\u0441"}
+        rows = "".join(f"<dt>{labels[key]}</dt><dd>{esc(data[key]) or '—'}</dd>" for key in labels)
+        title = "\u041f\u0443\u0431\u043b\u0438\u0447\u043d\u0430\u044f \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u043f\u0430\u0441\u043f\u043e\u0440\u0442\u0430 \u041a\u0420\u0421"
+        document = f"<!doctype html><html lang='ru'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>{title}</title><style>body{{font:16px system-ui,sans-serif;background:#f4f7f2;color:#263b2d;margin:0;padding:24px}}main{{max-width:680px;margin:auto;background:white;padding:28px;border:1px solid #e1e9df;border-radius:16px}}h1{{font-size:24px}}dl{{display:grid;grid-template-columns:1fr 2fr;gap:12px}}dt{{color:#68796d}}dd{{margin:0;font-weight:600}}li{{margin:8px 0}}small{{color:#69786d;overflow-wrap:anywhere}}@media(max-width:500px){{body{{padding:10px}}main{{padding:18px}}dl{{grid-template-columns:1fr;gap:4px}}dd{{margin-bottom:12px}}}}</style><main><h1>{title}</h1><dl>{rows}</dl><h2>\u0412\u0430\u043a\u0446\u0438\u043d\u0430\u0446\u0438\u0438</h2><ul>{vaccine_rows or '<li>—</li>'}</ul><h2>\u0425\u044d\u0448-\u043e\u0442\u043f\u0435\u0447\u0430\u0442\u043e\u043a \u043f\u0430\u0441\u043f\u043e\u0440\u0442\u0430</h2><small>{data['fingerprint']}</small></main></html>".encode("utf-8")
+        self.send_bytes(200, document, "text/html; charset=utf-8")
+
+    def handle_public_qr(self, token: str):
+        if not self.public_passport_data(token):
+            self.send_error(404)
+            return
+        base = (os.environ.get("BOVIID_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or f"{'https' if COOKIE_SECURE else 'http'}://{self.headers.get('Host', 'localhost:8000')}").rstrip("/")
+        try:
+            import qrcode
+            image = qrcode.make(f"{base}/verify/{token}")
+            output = BytesIO()
+            image.save(output, format="PNG")
+        except ImportError:
+            self.send_error(503, "QR encoder is unavailable")
+            return
+        self.send_bytes(200, output.getvalue(), "image/png")
+
+    def send_bytes(self, status: int, body: bytes, content_type: str):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
         path = urlparse(self.path).path
         if path == "/api/login":
@@ -183,6 +285,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self.handle_import()
         elif path == "/api/animals":
             self.handle_create_animal()
+        elif re.fullmatch(r"/api/animals/.+/public-link", path):
+            self.handle_public_link(unquote(path[len("/api/animals/"):-len("/public-link")].strip("/")))
         elif path == "/api/events":
             self.handle_create_event()
         elif path == "/api/links":

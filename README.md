@@ -104,3 +104,7 @@ The new-event form can filter animals by name, inventory number, or INJ before t
 ## Calculated herd calendar
 
 The calendar shows the next 30 days of reminders derived from animal passport histories. Default rules in `data/rules.json` open the ultrasound window 30 to 35 days after insemination, estimate calving at 280 days, and plan dry-off 60 days before expected calving. Every displayed date is marked as calculated; these estimates do not replace a recorded veterinary result. The thresholds are preliminary and must be confirmed by the farm zootechnician and veterinarian before operational use. Calendar reminders are based only on linked source history and are not written back as animal events.
+
+## Public passport QR
+
+A staff member can create a random-token, read-only verification URL from an animal passport. Only the SHA-256 token digest is stored, and creating a new link invalidates the previous one for that animal. The public page exposes INJ, breed, birth date, parents, status, vaccination dates and a SHA-256 fingerprint of that public snapshot; it excludes staff names and internal notes. Public endpoints are rate-limited by client IP. The QR PNG uses the `qrcode` dependency, and the printed passport includes it after link generation. Set `BOVIID_PUBLIC_URL` to the canonical HTTPS origin in deployments behind a proxy.
