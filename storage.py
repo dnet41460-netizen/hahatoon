@@ -331,10 +331,29 @@ class Store:
                 if not db.scalar(select(DemoUser).where(DemoUser.username == user["username"])):
                     db.add(DemoUser(**user))
 
+    def demo_user(self, username: str) -> DemoUser | None:
+        with self.Session() as db:
+            return db.scalar(select(DemoUser).where(DemoUser.username == username, DemoUser.enabled.is_(True)))
+
+    def create_session(self, user_id: int, token_hash: str, expires_at: datetime) -> None:
+        with self.Session.begin() as db:
+            db.add(UserSession(token_hash=token_hash, user_id=user_id, expires_at=expires_at))
+
+    def revoke_session(self, token_hash: str) -> None:
+        with self.Session.begin() as db:
+            session = db.get(UserSession, token_hash)
+            if session:
+                db.delete(session)
+
     def session_user(self, token_hash: str) -> DemoUser | None:
         with self.Session() as db:
             session = db.get(UserSession, token_hash)
-            if not session or session.expires_at <= utc_now():
+            if not session:
+                return None
+            expires_at = session.expires_at
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at <= utc_now():
                 return None
             return db.get(DemoUser, session.user_id)
 

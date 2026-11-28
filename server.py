@@ -6,6 +6,9 @@ import hashlib
 import mimetypes
 import re
 import uuid
+import secrets
+import hmac
+from datetime import timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -18,6 +21,35 @@ ROOT = Path(__file__).resolve().parent
 STORE = Store(ROOT / ".boviid" / "boviid.sqlite3")
 MAX_UPLOAD = 25 * 1024 * 1024
 MAX_JSON = 1024 * 1024
+SESSION_SECONDS = 12 * 60 * 60
+DEMO_ACCOUNTS = [
+    {"username": "zootech", "password": "boviid123", "display_name": "Айгерим К.", "role": "zootech"},
+    {"username": "vet", "password": "boviid123", "display_name": "Ержан С.", "role": "vet"},
+    {"username": "operator", "password": "boviid123", "display_name": "Дана М.", "role": "operator"},
+    {"username": "manager", "password": "boviid123", "display_name": "Айгерим К.", "role": "manager"},
+]
+
+
+def password_digest(password: str, salt: bytes | None = None) -> str:
+    salt = salt or secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
+    return f"pbkdf2_sha256$200000${salt.hex()}${digest.hex()}"
+
+
+def password_matches(password: str, encoded: str) -> bool:
+    try:
+        algorithm, rounds, salt_hex, expected = encoded.split("$")
+        if algorithm != "pbkdf2_sha256":
+            return False
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), int(rounds)).hex()
+        return hmac.compare_digest(actual, expected)
+    except (ValueError, TypeError):
+        return False
+
+
+def seed_demo_accounts(store: Store) -> None:
+    store.seed_demo_users([{"username": user["username"], "display_name": user["display_name"], "role": user["role"],
+                            "password_hash": password_digest(user["password"])} for user in DEMO_ACCOUNTS])
 
 # These are demonstration workflows, not an authentication system. The server
 # validates the selected demo role for each write; the app remains bound to localhost.
@@ -54,13 +86,25 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/api/health":
             self.send_json(200, {"ok": True, "service": "BoviID", "storage": "SQLite", "localOnly": True})
+        elif path == "/api/me":
+            user = self.current_user()
+            if not user:
+                self.send_json(401, {"error": "??????? ? ???????"})
+            else:
+                self.send_json(200, self.user_view(user))
         elif path == "/api/demo":
+            if not self.current_user():
+                self.send_json(401, {"error": "??????? ? ???????"})
+                return
             result = demo_result()
             result["isDemo"] = True
             if STORE.save_import(result):
                 STORE.clear_links()
             self.send_json(200, merge_persisted_state(result))
         elif path == "/api/state":
+            if not self.current_user():
+                self.send_json(401, {"error": "??????? ? ???????"})
+                return
             imported = STORE.get_import()
             self.send_json(200, merge_persisted_state(imported or {}))
         elif path.startswith("/api/"):
@@ -72,8 +116,18 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path == "/api/import":
-            self.handle_import()
+        if path == "/api/login":
+            self.handle_login()
+        elif path == "/api/logout":
+            self.handle_logout()
+        elif path == "/api/import":
+            role = self.demo_role()
+            if not role:
+                self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
+            elif role == ROLE_KEYS["manager"]:
+                self.send_json(403, {"error": "\u0420\u0443\u043a\u043e\u0432\u043e\u0434\u0438\u0442\u0435\u043b\u044c \u043c\u043e\u0436\u0435\u0442 \u0442\u043e\u043b\u044c\u043a\u043e \u043f\u0440\u043e\u0441\u043c\u0430\u0442\u0440\u0438\u0432\u0430\u0442\u044c \u0434\u0430\u043d\u043d\u044b\u0435"})
+            else:
+                self.handle_import()
         elif path == "/api/animals":
             self.handle_create_animal()
         elif path == "/api/events":
@@ -299,8 +353,45 @@ class Handler(SimpleHTTPRequestHandler):
         audit = STORE.save_link(sheet, int(source_row), uid, role)
         self.send_json(200, {"state": merge_persisted_state(imported), "audit": audit})
 
+    def cookie_value(self, name: str) -> str:
+        cookie = self.headers.get("Cookie", "")
+        for part in cookie.split(";"):
+            key, separator, value = part.strip().partition("=")
+            if separator and key == name:
+                return value
+        return ""
+
+    def current_user(self):
+        token = self.cookie_value("boviid_session")
+        if not token:
+            return None
+        return STORE.session_user(hashlib.sha256(token.encode("ascii", "ignore")).hexdigest())
+
+    def user_view(self, user) -> dict:
+        return {"username": user.username, "displayName": user.display_name, "role": ROLE_KEYS.get(user.role, "")}
+
+    def handle_login(self):
+        body = self.read_json()
+        if body is None:
+            return
+        user = STORE.demo_user(str(body.get("username", "")).strip())
+        if not user or not password_matches(str(body.get("password", "")), user.password_hash):
+            self.send_json(401, {"error": "???????? ????? ??? ??????"})
+            return
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+        STORE.create_session(user.id, token_hash, __import__("datetime").datetime.now(__import__("datetime").timezone.utc) + timedelta(seconds=SESSION_SECONDS))
+        self.send_json(200, self.user_view(user), cookie=f"boviid_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}")
+
+    def handle_logout(self):
+        token = self.cookie_value("boviid_session")
+        if token:
+            STORE.revoke_session(hashlib.sha256(token.encode("ascii", "ignore")).hexdigest())
+        self.send_json(200, {"ok": True}, cookie="boviid_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
+
     def demo_role(self) -> str:
-        return ROLE_KEYS.get(self.headers.get("X-Demo-Role", ""), "")
+        user = self.current_user()
+        return ROLE_KEYS.get(user.role, "") if user else ""
 
     def content_length(self, limit: int) -> int | None:
         try:
@@ -329,11 +420,13 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(400, {"error": "Некорректный JSON"})
             return None
 
-    def send_json(self, status: int, payload: dict):
+    def send_json(self, status: int, payload: dict, cookie: str | None = None):
         encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(encoded)))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(encoded)
 
@@ -418,6 +511,7 @@ def merge_persisted_state(imported: dict) -> dict:
 
 
 def main():
+    seed_demo_accounts(STORE)
     seed_sample_if_empty()
     host, port = "127.0.0.1", 8000
     server = ThreadingHTTPServer((host, port), Handler)

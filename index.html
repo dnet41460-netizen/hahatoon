@@ -8,7 +8,19 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="app-shell">
+  <section class="login-screen" id="loginScreen">
+    <form class="login-card" id="loginForm">
+      <div class="login-brand">Bovi<span>ID</span></div>
+      <h1>&#1042;&#1093;&#1086;&#1076; &#1074; BoviID</h1><p>&#1042;&#1099;&#1073;&#1077;&#1088;&#1080;&#1090;&#1077; &#1076;&#1077;&#1084;&#1086;-&#1087;&#1088;&#1086;&#1092;&#1080;&#1083;&#1100; &#1080; &#1074;&#1086;&#1081;&#1076;&#1080;&#1090;&#1077; &#1074; &#1088;&#1072;&#1073;&#1086;&#1095;&#1077;&#1077; &#1084;&#1077;&#1089;&#1090;&#1086;.</p>
+      <label>&#1051;&#1086;&#1075;&#1080;&#1085;<input id="loginUsername" autocomplete="username" required></label>
+      <label>&#1055;&#1072;&#1088;&#1086;&#1083;&#1100;<input id="loginPassword" type="password" autocomplete="current-password" required></label>
+      <div class="login-error" id="loginError" role="alert"></div>
+      <button class="login-submit" type="submit">&#1042;&#1086;&#1081;&#1090;&#1080;</button>
+      <div class="demo-logins"><b>&#1044;&#1077;&#1084;&#1086;-&#1076;&#1086;&#1089;&#1090;&#1091;&#1087;&#1099;</b><small>&#1047;&#1086;&#1086;&#1090;&#1077;&#1093;&#1085;&#1080;&#1082;: zootech / boviid123</small><small>&#1042;&#1077;&#1090;&#1074;&#1088;&#1072;&#1095;: vet / boviid123</small><small>&#1054;&#1087;&#1077;&#1088;&#1072;&#1090;&#1086;&#1088;: operator / boviid123</small><small>&#1056;&#1091;&#1082;&#1086;&#1074;&#1086;&#1076;&#1080;&#1090;&#1077;&#1083;&#1100;: manager / boviid123</small></div>
+      <div class="quick-logins"><button type="button" data-login="zootech">&#1047;&#1086;&#1086;&#1090;&#1077;&#1093;&#1085;&#1080;&#1082;</button><button type="button" data-login="vet">&#1042;&#1077;&#1090;&#1074;&#1088;&#1072;&#1095;</button><button type="button" data-login="operator">&#1054;&#1087;&#1077;&#1088;&#1072;&#1090;&#1086;&#1088;</button><button type="button" data-login="manager">&#1056;&#1091;&#1082;&#1086;&#1074;&#1086;&#1076;&#1080;&#1090;&#1077;&#1083;&#1100;</button></div>
+    </form>
+  </section>
+  <div class="app-shell hidden">
     <aside class="sidebar" id="sidebar">
       <a class="brand" id="brandLink" href="#overview" aria-label="BoviID, главная">
         <span class="brand-mark"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M12 15 6 9M36 15l6-6M15 17c0-6 4-9 9-9s9 3 9 9v11c0 7-4 12-9 12s-9-5-9-12V17Z"/><path d="M17 20h.1M31 20h.1M20 29c2 2 6 2 8 0M18 15l-5 4m17-4 5 4"/></svg></span>
@@ -33,7 +45,7 @@
 
       <div class="sidebar-bottom">
         <div class="help-card"><span class="help-icon">✳</span><b>Всё о животном — в одном месте</b><p>Откройте карточку по инвентарному номеру и посмотрите полную историю.</p><button data-view="animals">Открыть реестр <span>↗</span></button></div>
-        <div class="user-card"><span class="user-avatar">АК</span><span><b>Айгерим К.</b><small id="userRoleLabel">Зоотехник</small></span><button class="more-button" id="moreProfileButton" aria-label="Выбрать роль">···</button></div>
+        <div class="user-card"><span class="user-avatar" id="userAvatar">??</span><span><b id="userName">??????? ?.</b><small id="userRoleLabel"></small></span><button class="more-button" id="logoutButton" aria-label="?????">?</button></div>
       </div>
     </aside>
 
@@ -42,7 +54,7 @@
         <button class="mobile-menu" id="mobileMenu" aria-label="Открыть меню">☰</button>
         <div class="breadcrumbs"><span>Комплекс СКО</span><i>/</i><b id="breadcrumbCurrent">Обзор</b></div>
         <div class="top-actions">
-          <label class="role-control"><span>Роль</span><select id="roleSelect" aria-label="Выбрать роль"><option>Зоотехник</option><option>Ветеринар</option><option>Оператор</option><option>Руководитель</option></select></label>
+          <span class="role-badge" id="topRoleLabel"></span>
           <button class="icon-button" id="searchToggle" aria-label="Поиск">⌕</button>
           <button class="icon-button notice-button" id="noticeButton" aria-label="Уведомления">♧<i></i></button>
           <span class="top-avatar">АК</span>
@@ -118,6 +130,6 @@
 
   <div class="modal-backdrop hidden" id="modalBackdrop"><section class="modal" id="animalModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><button class="modal-close" id="modalClose" aria-label="Закрыть">×</button><div id="modalContent"></div></section></div>
   <div class="toast" id="toast" role="status"></div>
-  <script src="app.js?v=20261128-role-dashboards-2"></script>
+  <script src="app.js?v=20261128-server-login-1"></script>
 </body>
 </html>

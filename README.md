@@ -13,7 +13,7 @@ python server.py
 
 Откройте <http://127.0.0.1:8000>. На пустой базе сервер автоматически загрузит обезличенную выборку из 300 животных с связанными записями из `data/sample/workbook.json`. Для своего набора выберите Excel в разделе импорта; исходная книга обрабатывается локально.
 
-Для показа профиля можно открыть `http://127.0.0.1:8000/?role=zootech`, `?role=vet`, `?role=operator` или `?role=manager`. Вход и ролевые права демонстрационные и не заменяют промышленную аутентификацию.
+Demo login is enabled in the browser. Quick profiles use `zootech`, `vet`, `operator`, and `manager`; the demo password is `boviid123`. The manager profile is read-only. Each role gets its own server-side session; changing roles requires logging in as that account.
 
 ## База и импорт
 

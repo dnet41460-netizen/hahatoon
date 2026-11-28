@@ -42,8 +42,7 @@ const QUALITY_TYPES={
   unrecognizedVariants:{label:'Неизвестные варианты справочников',description:'Новые значения не подменялись автоматически; проверьте и сопоставьте их вручную.',rows:d=>Object.entries(d.unrecognizedVariants||{}).flatMap(([field,items])=>items.map(x=>({...x,field})))},
 };
 
-const roleFromUrl=Object.entries(ROLE_KEYS).find(([,key])=>key===new URLSearchParams(location.search).get('role'))?.[0];
-const state={role:roleFromUrl||localStorage.getItem('boviid-role')||'Зоотехник',animals:[...SAMPLE_ANIMALS],book:null,diagnostics:null,audit:[],records:{},isDemo:false,search:'',page:1,pageSize:15,qualityFilter:'all',taskFilter:'all',milkRange:7,herdScope:'active'};
+const state={user:null,role:'\u0417\u043e\u043e\u0442\u0435\u0445\u043d\u0438\u043a',animals:[...SAMPLE_ANIMALS],book:null,diagnostics:null,audit:[],records:{},isDemo:false,search:'',page:1,pageSize:15,qualityFilter:'all',taskFilter:'all',milkRange:7,herdScope:'active'};
 let toastTimer=null,pendingEvent=null,modalReturnFocus=null;
 const $=(selector,root=document)=>root.querySelector(selector);
 const $$=(selector,root=document)=>[...root.querySelectorAll(selector)];
@@ -59,7 +58,7 @@ function toast(message,kind='info'){
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>node.classList.remove('show'),3200);
 }
 async function request(url,options={}){
-  const headers=new Headers(options.headers||{});headers.set('X-Demo-Role',ROLE_KEYS[state.role]||'');
+  const headers=new Headers(options.headers||{});
   if(options.body&&!headers.has('Content-Type')&&!(options.body instanceof FormData))headers.set('Content-Type','application/json');
   let response;
   try{response=await fetch(url,{...options,headers})}catch(error){throw new Error('Не удалось связаться с локальным сервером. Проверьте, что он запущен.')}
@@ -87,7 +86,10 @@ function navigate(view){
   $('#breadcrumbCurrent').textContent=labels[view]||'Обзор';$('#sidebar').classList.remove('open');
   if(view==='animals')renderAnimals();if(view==='tasks')renderTasks();if(view==='activity')renderActivity();if(view==='quality')renderQuality();
 }
-function setRole(role){if(!ROLE_TYPES[role])return;state.role=role;state.taskFilter=ROLE_DASHBOARDS[role].filter;localStorage.setItem('boviid-role',role);$('#roleSelect').value=role;$('#userRoleLabel').textContent=role;renderAll();toast(`Рабочее место: ${role}`)}
+function setUser(user){state.user=user;state.role=user.role;state.taskFilter=ROLE_DASHBOARDS[user.role]?.filter||'all';$('#userRoleLabel').textContent=user.role;$('#topRoleLabel').textContent=user.role;$('#userName').textContent=user.displayName;$('#userAvatar').textContent=(user.displayName||user.username).split(/\s+/).map(x=>x[0]).slice(0,2).join('').toUpperCase();$('.top-avatar').textContent=$('#userAvatar').textContent;$('#loginScreen').classList.add('hidden');$('.app-shell').classList.remove('hidden');renderAll()}
+async function login(username,password){const data=await request('/api/login',{method:'POST',body:JSON.stringify({username,password})});setUser(data);await loadPersistedState()}
+async function logout(){await request('/api/logout',{method:'POST',body:'{}'});state.user=null;$('.app-shell').classList.add('hidden');$('#loginScreen').classList.remove('hidden')}
+async function bootstrapAuth(){try{const user=await request('/api/me');setUser(user);await loadPersistedState()}catch{state.user=null;$('.app-shell').classList.add('hidden');$('#loginScreen').classList.remove('hidden')}}
 function renderPermissions(){
   const canMaster=state.role==='Зоотехник';
   ['#addAnimalButton','#addAnimalButton2'].forEach(s=>{const el=$(s);if(el)el.classList.toggle('hidden',!canMaster)});
@@ -141,8 +143,7 @@ function renderDashboard(){
   const active=currentHerd(),groups=groupCounts(),milk=milkSeries(),diagnostic=state.diagnostics?.summary;
   const qTotal=qualityTotal(),sheets=state.diagnostics?.sheets||{};
   const dashboard=ROLE_DASHBOARDS[state.role]||ROLE_DASHBOARDS['Зоотехник'];
-  const titleByRole={'Зоотехник':'Доброе утро, Айгерим','Ветеринар':'Доброе утро, Айгерим','Оператор':'Доброе утро, Айгерим','Руководитель':'Доброе утро, Айгерим'};
-  $('#dashboardTitle').innerHTML=`${titleByRole[state.role]} <span class="wave">✳</span>`;$('#dashboardEyebrow').textContent=dashboard.eyebrow;$('#dashboardSubtitle').textContent=dashboard.subtitle;
+  $('#dashboardTitle').innerHTML=`\u0414\u043e\u0431\u0440\u043e\u0435 \u0443\u0442\u0440\u043e, ${esc(state.user?.displayName||'\u0410\u0439\u0433\u0435\u0440\u0438\u043c \u041a.')} <span class="wave">\u2733</span>`;$('#dashboardEyebrow').textContent=dashboard.eyebrow;$('#dashboardSubtitle').textContent=dashboard.subtitle;
   $('#attentionHeading').textContent=dashboard.attention;$('#attentionSubtitle').textContent=dashboard.taskSubtitle;
   const metricContext={average:milk.average,vetRows:Number(sheets['Ветжурнал']||0),milkRows:Number(sheets['Контрольные дойки']||0),quality:qTotal};
   const metricCards=dashboard.metrics(diagnostic,state.animals,metricContext);
@@ -349,8 +350,9 @@ function wire(){
     const page=event.target.closest('[data-page]');if(page&&!page.disabled){const max=Math.max(1,Math.ceil(state.animals.length/state.pageSize));state.page=page.dataset.page==='next'?Math.min(max,state.page+1):page.dataset.page==='prev'?Math.max(1,state.page-1):Number(page.dataset.page);renderAnimals();return}
   });
   $('#mobileMenu').addEventListener('click',()=>$('#sidebar').classList.toggle('open'));
-  $('#roleSelect').value=state.role;$('#userRoleLabel').textContent=state.role;$('#roleSelect').addEventListener('change',event=>setRole(event.target.value));renderPermissions();
-  $('#moreProfileButton')?.addEventListener('click',()=>$('#roleSelect').focus());
+  $('#loginForm').addEventListener('submit',async event=>{event.preventDefault();$('#loginError').textContent='';try{await login($('#loginUsername').value,$('#loginPassword').value)}catch(error){$('#loginError').textContent=error.message}});
+  $$('[data-login]').forEach(button=>button.addEventListener('click',()=>{const username=button.dataset.login;$('#loginUsername').value=username;$('#loginPassword').value='boviid123';$('#loginForm').requestSubmit()}));
+  $('#logoutButton').addEventListener('click',()=>logout().catch(error=>toast(error.message,'error')));
   $('#brandLink')?.addEventListener('click',event=>{event.preventDefault();navigate('overview')});
   $('#noticeButton').addEventListener('click',()=>navigate('tasks'));
   $('#closeBanner').addEventListener('click',()=>$('#demoBanner').classList.add('hidden'));
@@ -370,5 +372,5 @@ function wire(){
 }
 
 function renderAll(){renderPermissions();renderDashboard();renderAnimals();renderTasks();renderActivity();renderQuality();}
-function init(){wire();renderAll();loadPersistedState()}
+function init(){wire();bootstrapAuth()}
 init();

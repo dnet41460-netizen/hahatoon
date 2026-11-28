@@ -13,7 +13,7 @@ import server
 from demo_data import demo_result
 from storage import Store
 
-ROLE_HEADERS = {"Зоотехник":"zootech", "Ветеринар":"vet", "Оператор":"operator", "Руководитель":"manager"}
+ROLE_USERS = {server.ROLE_KEYS[key]: key for key in ("zootech", "vet", "operator", "manager")}
 
 
 def minimal_xlsx():
@@ -104,6 +104,9 @@ class ApiTests(unittest.TestCase):
             server.STORE.close()
         self.db_path = Path(__file__).resolve().parents[1] / ("boviid-test-" + uuid.uuid4().hex + ".sqlite3")
         server.STORE = Store(self.db_path)
+        server.seed_demo_accounts(server.STORE)
+        self.active_user = None
+        self.session_cookie = ""
 
     def tearDown(self):
         server.STORE.close()
@@ -115,12 +118,20 @@ class ApiTests(unittest.TestCase):
     def call(self, method, path, payload=None, role="", headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
         request_headers = dict(headers or {})
-        if role:
-            request_headers["X-Demo-Role"] = ROLE_HEADERS[role]
         body = None
         if payload is not None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             request_headers["Content-Type"] = "application/json"
+        if role and self.active_user != ROLE_USERS[role]:
+            login_body = json.dumps({"username": ROLE_USERS[role], "password": "boviid123"}).encode("utf-8")
+            connection.request("POST", "/api/login", body=login_body, headers={"Content-Type": "application/json"})
+            login_response = connection.getresponse()
+            login_response.read()
+            self.assertEqual(login_response.status, 200)
+            self.session_cookie = login_response.getheader("Set-Cookie", "").split(";", 1)[0]
+            self.active_user = ROLE_USERS[role]
+        if self.session_cookie:
+            request_headers["Cookie"] = self.session_cookie
         connection.request(method, path, body=body, headers=request_headers)
         response = connection.getresponse()
         data = json.loads(response.read().decode("utf-8"))
@@ -128,8 +139,19 @@ class ApiTests(unittest.TestCase):
         connection.close()
         return status, data
 
+    def test_server_session_overrides_role_header_and_manager_is_read_only(self):
+        unauthenticated, _ = self.call("GET", "/api/state", headers={"X-Demo-Role": "zootech"})
+        self.assertEqual(unauthenticated, 401)
+        bad, _ = self.call("POST", "/api/login", {"username": "manager", "password": "wrong"})
+        self.assertEqual(bad, 401)
+        login_status, user = self.call("POST", "/api/login", {"username": "manager", "password": "boviid123"})
+        self.assertEqual(login_status, 200)
+        self.assertEqual(user["role"], server.ROLE_KEYS["manager"])
+        status, _ = self.call("POST", "/api/animals", {"id":"9123","name":"????"}, headers={"X-Demo-Role":"zootech"})
+        self.assertEqual(status, 403)
+
     def test_demo_roles_events_edit_audit_and_exit_check(self):
-        status, data = self.call("GET", "/api/demo")
+        status, data = self.call("GET", "/api/demo", role=server.ROLE_KEYS["zootech"])
         self.assertEqual(status, 200)
         self.assertEqual(data["diagnostics"]["summary"]["inventoryCollisions"], 1)
         uid = data["animals"][0]["uid"]
@@ -176,11 +198,12 @@ class ApiTests(unittest.TestCase):
         self.assertGreater(len(linked_state["audit"]), 0)
 
     def test_multipart_xlsx_and_csv_import(self):
+        self.call("GET", "/api/state", role=server.ROLE_KEYS["zootech"])
         boundary="BOVIID-UNIT-TEST"
         def upload(filename, content, content_type):
             body=(f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n").encode()+content+f"\r\n--{boundary}--\r\n".encode()
             connection=http.client.HTTPConnection("127.0.0.1",self.port,timeout=20)
-            connection.request("POST","/api/import",body=body,headers={"Content-Type":f"multipart/form-data; boundary={boundary}"})
+            connection.request("POST","/api/import",body=body,headers={"Content-Type":f"multipart/form-data; boundary={boundary}","Cookie":self.session_cookie})
             response=connection.getresponse();data=json.loads(response.read().decode("utf-8"));status=response.status;connection.close();return status,data
         status, data=upload("sample.xlsx",minimal_xlsx(),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         self.assertEqual(status,200)
