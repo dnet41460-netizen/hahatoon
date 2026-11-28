@@ -34,7 +34,8 @@ class StorageUrlTests(unittest.TestCase):
     def test_store_accepts_sqlalchemy_url_string(self):
         with tempfile.TemporaryDirectory() as directory:
             database_path = Path(directory) / "url.sqlite3"
-            store = Store(f"sqlite:///{database_path.as_posix()}")
+            with patch.dict(os.environ, {"BOVIID_DATABASE_URL": "postgresql+psycopg://unavailable.invalid/boviid"}):
+                store = Store(f"sqlite:///{database_path.as_posix()}")
             try:
                 self.assertEqual(store.engine.dialect.name, "sqlite")
                 with store.engine.connect() as connection:

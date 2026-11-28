@@ -99,6 +99,7 @@ class Store:
         config = Config(str(ROOT / "alembic.ini"))
         config.set_main_option("script_location", str(ROOT / "migrations"))
         config.set_main_option("sqlalchemy.url", str(url).replace("%", "%%"))
+        config.attributes["boviid_explicit_database_url"] = True
         command.upgrade(config, "head")
 
     def _import_legacy_sqlite(self):
