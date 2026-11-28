@@ -53,6 +53,18 @@ def minimal_xlsx():
 
 
 class DomainTests(unittest.TestCase):
+    def test_vet_link_recommendation_uses_timeline_and_group_without_auto_linking(self):
+        item = {"candidates": [{"uid":"late"}, {"uid":"match"}]}
+        animals = {"late":{"uid":"late", "birth":"2025-01-01", "group":"B", "id":"2"},
+                   "match":{"uid":"match", "birth":"2020-01-01", "group":"A", "id":"1"}}
+        ranked = server.rank_vet_candidates(item, {"date":"2024-05-01", "group":"A"}, animals)
+        self.assertEqual(ranked["recommendedUid"], "match")
+        self.assertEqual(ranked["candidates"][0]["confidence"], "высокая")
+        self.assertIn("родилась до даты ветзаписи", ranked["candidates"][0]["confidenceReason"])
+        tied = server.rank_vet_candidates(item, {"date":"", "group":""}, animals)
+        self.assertIsNone(tied["recommendedUid"])
+        self.assertEqual(tied["recommendationConfidence"], "низкая")
+
     def test_date_normalization_and_review(self):
         self.assertEqual(domain.normalize_date("2022-06-07")["value"], "2022-06-07")
         self.assertEqual(domain.normalize_date("08.06.2022")["value"], "2022-06-08")

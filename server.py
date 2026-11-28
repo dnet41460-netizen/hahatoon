@@ -639,6 +639,58 @@ def current_animals() -> list[dict]:
     return merged
 
 
+def rank_vet_candidates(item: dict, source: dict, animals_by_uid: dict[str, dict]) -> dict:
+    """Rank ambiguous links using only source facts; never select a passport automatically."""
+    parsed_date = normalize_date(source.get("Дата", source.get("date", "")))
+    event_date = parsed_date.get("value") or ""
+    source_group = next((str(value).strip() for key, value in source.items()
+                         if "group" in str(key).casefold() or "групп" in str(key).casefold()), "")
+    source_inventory = next((str(value).strip().removesuffix(".0") for key, value in source.items()
+                             if "inventory" in str(key).casefold() or "инв" in str(key).casefold()), "")
+    ranked = []
+    for candidate in item.get("candidates", []):
+        animal = animals_by_uid.get(candidate.get("uid")) or {}
+        score = 0
+        reasons = []
+        birth_date = str(animal.get("birth") or "")
+        if event_date and birth_date:
+            if birth_date <= event_date:
+                score += 1
+                reasons.append("родилась до даты ветзаписи")
+            else:
+                score -= 4
+                reasons.append("дата ветзаписи раньше рождения")
+        if source_group and animal.get("group"):
+            if source_group.casefold() == str(animal["group"]).strip().casefold():
+                score += 2
+                reasons.append("совпадает группа")
+            else:
+                reasons.append("группа не совпадает")
+        if source_inventory and animal.get("id"):
+            if source_inventory == str(animal["id"]).removesuffix(".0"):
+                score += 4
+                reasons.append("совпадает инвентарный номер")
+            else:
+                reasons.append("инвентарный номер не совпадает")
+        ranked.append({**candidate, "score": score, "reasons": reasons})
+    ranked.sort(key=lambda value: (-value["score"], str(value.get("uid", ""))))
+    clear_lead = bool(ranked and (len(ranked) == 1 or ranked[0]["score"] > ranked[1]["score"]))
+    if clear_lead and ranked[0]["score"] >= 3:
+        label = "высокая"
+    elif clear_lead and ranked[0]["score"] > 0:
+        label = "средняя"
+    else:
+        label = "низкая"
+    for index, candidate in enumerate(ranked):
+        candidate["confidence"] = label if index == 0 and clear_lead else "низкая"
+        candidate["recommended"] = index == 0 and clear_lead and label != "низкая"
+        candidate["confidenceReason"] = ", ".join(candidate["reasons"]) or "недостаточно различающих сведений в исходной строке"
+    return {**item, "candidates": ranked,
+            "recommendedUid": ranked[0]["uid"] if clear_lead and label != "низкая" else None,
+            "recommendationConfidence": label,
+            "recommendationReason": ranked[0]["confidenceReason"] if ranked else "кандидаты не найдены"}
+
+
 def merge_persisted_state(imported: dict) -> dict:
     animals = current_animals()
     links = STORE.links()
@@ -651,7 +703,11 @@ def merge_persisted_state(imported: dict) -> dict:
         resolved_uid = links.get(f"{item.get('sheet')}:{item.get('row')}")
         target = animal_by_uid.get(resolved_uid)
         source = vet_rows.get(str(item.get("row")))
-        if not target or not source:
+        if not source:
+            unresolved_rows.append(item)
+            continue
+        item = rank_vet_candidates(item, source, animal_by_uid)
+        if not target:
             unresolved_rows.append(item)
             continue
         date = normalize_date(source.get("Дата"))
