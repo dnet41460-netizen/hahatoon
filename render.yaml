@@ -14,11 +14,4 @@ services:
       - key: BOVIID_SECRET_KEY
         generateValue: true
       - key: BOVIID_DATABASE_URL
-        fromDatabase:
-          name: boviid-db
-          property: connectionString
-databases:
-  - name: boviid-db
-    plan: free
-    databaseName: boviid
-    user: boviid
+        value: sqlite:////tmp/boviid.sqlite3

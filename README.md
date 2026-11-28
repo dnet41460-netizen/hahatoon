@@ -67,7 +67,7 @@ python scripts/smoke_test.py http://127.0.0.1:8000
 
 Приложение использует PostgreSQL с постоянным Docker volume; порт открыт только на loopback компьютера. Для локального запуска Python доступны `BOVIID_HOST` (по умолчанию `127.0.0.1`) и `PORT` (по умолчанию `8000`). В production задайте `BOVIID_ENV=production`, `BOVIID_SECRET_KEY` и `BOVIID_HOST=0.0.0.0`; сервер откажется запускаться без ключа. Cookie помечается `Secure` в production. Все HTML, API и статические ответы получают `Cache-Control: no-store`.
 
-Для Render подключите GitHub repository и примените `render.yaml`: он создаёт Docker web service, PostgreSQL и постоянный диск. После деплоя возьмите публичный URL сервиса и запустите `python scripts/smoke_test.py https://your-service-url`. Демо-пароль остаётся открытым только для хакатона. GitHub remote и URL прототипа пока не настроены.
+Для бесплатной демонстрации на Render используйте `render.yaml`: он создаёт только Docker web service и SQLite в `/tmp`, отдельный PostgreSQL не нужен. Файловая система бесплатного сервиса временная: после простоя, перезапуска или нового деплоя SQLite сбрасывается, а обезличенная выборка из `data/sample/workbook.json` загружается при запуске автоматически. Поэтому изменения и Excel, загруженные через интерфейс, не сохраняются гарантированно между перезапусками. Бесплатный сервис может засыпать после 15 минут без запросов и запускаться около минуты. После деплоя проверьте URL командой `python scripts/smoke_test.py https://your-service-url`.
 
 Health endpoint `/health` возвращает версию сборки, доступность БД и число карточек. CI запускает тесты и проверку компиляции Python после push и pull request.
 
