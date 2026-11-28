@@ -12,6 +12,7 @@ import domain
 import server
 from demo_data import demo_result
 from storage import Store
+from db_models import AnimalEntity
 
 ROLE_USERS = {server.ROLE_KEYS[key]: key for key in ("zootech", "vet", "operator", "manager")}
 
@@ -223,6 +224,25 @@ class ApiTests(unittest.TestCase):
         status,csv_data=upload("registry.csv","Инв. №;ИНЖ;Кличка\n9003;T126346630;CSV-ветка\n".encode(),"text/csv")
         self.assertEqual(status,200)
         self.assertEqual(csv_data["animals"][0]["name"],"CSV-ветка")
+
+    def test_upgrade_from_0001_adds_and_backfills_birth_date(self):
+        store = Store(self.db_path)
+        with store.Session.begin() as db:
+            db.add(AnimalEntity(uid="legacy-birth", payload={"uid": "legacy-birth", "birth": "2024-03-12"}))
+        try:
+            with store.engine.begin() as connection:
+                connection.exec_driver_sql("DROP INDEX IF EXISTS ix_animals_birth_date")
+                connection.exec_driver_sql("ALTER TABLE animals DROP COLUMN birth_date")
+                connection.exec_driver_sql("UPDATE alembic_version SET version_num='0001_relational_core'")
+        finally:
+            store.close()
+        migrated = Store(self.db_path)
+        try:
+            with migrated.engine.connect() as connection:
+                value = connection.exec_driver_sql("SELECT birth_date FROM animals WHERE uid='legacy-birth'").scalar_one()
+            self.assertEqual(value, "2024-03-12")
+        finally:
+            migrated.close()
 
     def test_first_start_seeds_sample_idempotently(self):
         self.assertTrue(server.seed_sample_if_empty())
