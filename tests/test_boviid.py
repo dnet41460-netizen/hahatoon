@@ -440,6 +440,7 @@ class ApiTests(unittest.TestCase):
         config = json.loads(response.read().decode("utf-8"))
         self.assertEqual(response.status, 200)
         self.assertTrue(config["demoMode"])
+        self.assertIn("environment", config)
         self.assertEqual(len(config["demoAccounts"]), 4)
         self.assertIn("no-store", response.getheader("Cache-Control", ""))
         connection.close()

@@ -8,6 +8,9 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <section class="server-wake" id="serverWakeScreen" role="status" aria-live="polite" aria-busy="true">
+    <div class="server-wake-card"><span class="server-wake-spinner" aria-hidden="true"></span><h1>Сервер просыпается…</h1><p id="serverWakeMessage">Подключаемся к BoviID. Страница проверит соединение автоматически.</p></div>
+  </section>
   <section class="login-screen" id="loginScreen">
     <form class="login-card" id="loginForm">
       <div class="login-brand">Bovi<span>ID</span></div>
@@ -33,9 +36,9 @@
       <div class="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</div>
       <nav class="nav-list" aria-label="Основная навигация">
         <button class="nav-item active" data-view="overview"><span class="nav-icon">◫</span>Обзор</button>
-        <button class="nav-item" data-view="animals"><span class="nav-icon">♧</span>Животные <span class="nav-count" id="animalNavCount">8</span></button>
+        <button class="nav-item" data-view="animals"><span class="nav-icon">♧</span>Животные <span class="nav-count" id="animalNavCount">—</span></button>
         <button class="nav-item full-only" data-view="tasks"><span class="nav-icon">☷</span>Задачи <span class="nav-dot"></span></button>
-        <button class="nav-item full-only" data-view="calendar"><span class="nav-icon">&#128197;</span>&#1050;&#1072;&#1083;&#1077;&#1085;&#1076;&#1072;&#1088;&#1100; <span class="nav-count" id="calendarCount">0</span></button>
+        <button class="nav-item full-only" data-view="calendar"><span class="nav-icon">&#128197;</span>&#1050;&#1072;&#1083;&#1077;&#1085;&#1076;&#1072;&#1088;&#1100; <span class="nav-count" id="calendarCount">—</span></button>
         <button class="nav-item full-only" data-view="analytics"><span class="nav-icon">⌁</span>Аналитика</button>
         <button class="nav-item" data-view="quality"><span class="nav-icon">⚠</span>Качество данных <span class="nav-count" id="qualityNavCount">—</span></button>
       </nav>
@@ -67,18 +70,18 @@
 
       <section class="view active-view" id="view-overview">
         <div class="page-heading">
-          <div><div class="eyebrow"><span class="live-pulse"></span><span id="dashboardEyebrow">ПАНЕЛЬ СТАДА</span> <span class="eyebrow-sep">·</span> <span id="todayDate">СЕГОДНЯ</span></div><h1 id="dashboardTitle">Доброе утро, Айгерим <span class="wave">✳</span></h1><p class="heading-sub" id="dashboardSubtitle">Вот что происходит на комплексе сегодня.</p></div>
+          <div><div class="eyebrow"><span class="live-pulse"></span><span id="dashboardEyebrow">ПАНЕЛЬ СТАДА</span> <span class="eyebrow-sep">·</span> <span id="todayDate">СЕГОДНЯ</span></div><h1 id="dashboardTitle">Загрузка панели</h1><p class="heading-sub" id="dashboardSubtitle">Показатели появятся после ответа сервера.</p></div>
           <div class="heading-actions"><button class="button button-light" id="exportButton"><span>↓</span>Скачать отчёт</button><button class="button button-primary" id="addAnimalButton"><span>＋</span>Добавить животное</button></div>
         </div>
 
         <div class="demo-banner" id="demoBanner"><span class="demo-banner-icon">✳</span><span><b>Демонстрационный набор</b><small>Вымышленные карточки. Импортируйте книгу или откройте встроенный сценарий с ошибками данных.</small></span><button id="loadDemoButton">Открыть сценарий <span>→</span></button><button class="banner-close" id="closeBanner" aria-label="Скрыть">×</button></div>
 
-        <div class="metric-grid" id="metricGrid" aria-live="polite"></div>
+        <div class="metric-grid" id="metricGrid" aria-live="polite" aria-label="Загрузка показателей"><article class="metric-card metric-skeleton" aria-hidden="true"><i></i><i></i><i></i></article><article class="metric-card metric-skeleton" aria-hidden="true"><i></i><i></i><i></i></article><article class="metric-card metric-skeleton" aria-hidden="true"><i></i><i></i><i></i></article><article class="metric-card metric-skeleton" aria-hidden="true"><i></i><i></i><i></i></article></div>
 
         <div class="content-grid">
           <section class="panel herd-panel">
             <div class="panel-heading"><div><h2>Состав стада</h2><p>Распределение животных по производственным группам</p></div><select class="period-button" id="herdPeriod" aria-label="Статус животных"><option value="active">В стаде</option><option value="all">Все статусы</option></select></div>
-            <div class="herd-chart-wrap"><div class="donut-chart" id="herdDonut"><div class="donut-center"><b id="donutTotal">1 284</b><span>животных</span></div></div><div class="herd-legend" id="herdLegend"></div></div>
+            <div class="herd-chart-wrap"><div class="donut-chart" id="herdDonut"><div class="donut-center"><b id="donutTotal">—</b><span>животных</span></div></div><div class="herd-legend" id="herdLegend"></div></div>
             <div class="panel-footer"><span><i class="status-dot green"></i><span id="dataUpdatedHint">Демонстрационные значения</span></span><button data-view="animals" class="text-link">Весь реестр <span>↗</span></button></div>
           </section>
           <section class="panel milk-panel">
@@ -90,10 +93,10 @@
         </div>
 
         <div class="content-grid lower-grid">
-          <section class="panel attention-panel"><div class="panel-heading"><div><h2><span id="attentionHeading">Требуют внимания</span> <span class="heading-count" id="attentionCount">4</span></h2><p id="attentionSubtitle">Ближайшие события по животным</p></div><button data-view="tasks" class="text-link">Все задачи <span>↗</span></button></div><div class="attention-list" id="attentionList"></div></section>
+          <section class="panel attention-panel"><div class="panel-heading"><div><h2><span id="attentionHeading">Требуют внимания</span> <span class="heading-count" id="attentionCount">—</span></h2><p id="attentionSubtitle">Ближайшие события по животным</p></div><button data-view="tasks" class="text-link">Все задачи <span>↗</span></button></div><div class="attention-list" id="attentionList"></div></section>
           <section class="panel activity-panel"><div class="panel-heading"><div><h2>Последние события</h2><p>Что изменилось в цифровых паспортах</p></div><button data-view="activity" class="text-link">Журнал <span>↗</span></button></div><div class="activity-list" id="activityList"></div></section>
         </div>
-        <footer class="page-foot"><span>© 2026 BoviID ? <small id="appVersion">dev</small></span><span><i></i><span id="syncState">Локальная база готова</span></span><button class="footer-link" data-view="import">Импорт данных ↗</button></footer>
+        <footer class="page-foot"><span>© 2026 BoviID · <small id="appVersion">Ожидание сборки</small></span><span><i></i><span id="syncState">Подключение к серверу…</span></span><button class="footer-link" data-view="import">Импорт данных ↗</button></footer>
       </section>
 
       <section class="view" id="view-animals">
@@ -125,7 +128,7 @@
 
       <section class="view" id="view-import">
         <div class="page-heading compact-heading"><div><div class="eyebrow">ПОДГОТОВКА ДАННЫХ</div><h1>Импорт данных</h1><p class="heading-sub">Загрузите книгу кейса или CSV-реестр — BoviID проверит значения и связи.</p></div></div>
-        <div class="import-layout"><section class="panel import-panel"><div class="import-drop" id="dropZone"><div class="upload-icon">⇧</div><h2>Перетащите файл сюда</h2><p>Поддерживаются книга .xlsx и таблица .csv</p><label class="button button-primary upload-button" for="fileInput">Выбрать файл</label><input id="fileInput" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden><div id="importProgress" class="import-progress hidden" role="status" aria-live="polite" aria-busy="false"><span id="importProgressText"></span><span class="import-progress-track"><i id="importProgressFill"></i></span></div><small>Файл обрабатывается локальным сервером и сохраняется в локальную базу. Внешние сервисы не используются.</small></div><div id="importResult" class="import-result hidden"></div></section><aside class="import-aside"><div class="panel import-checklist"><div class="checklist-title"><span>✓</span><div><b>Проверяемые таблицы</b><small>9 листов и связи между ними</small></div></div><div class="import-sheet-list" id="importSheetList"></div></div><div class="privacy-note"><span>♧</span><p><b>Данные остаются на компьютере</b><br>В папку проекта исходная книга не копируется.</p></div></aside></div>
+        <div class="import-layout"><section class="panel import-panel"><div class="import-drop" id="dropZone"><div class="upload-icon">⇧</div><h2>Перетащите файл сюда</h2><p>Поддерживаются книга .xlsx и таблица .csv</p><label class="button button-primary upload-button" for="fileInput">Выбрать файл</label><input id="fileInput" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden><div id="importProgress" class="import-progress hidden" role="status" aria-live="polite" aria-busy="false"><span id="importProgressText"></span><span class="import-progress-track"><i id="importProgressFill"></i></span></div><small id="importServerNote">Файл обрабатывается сервером BoviID и сохраняется в базе текущей среды.</small></div><div id="importResult" class="import-result hidden"></div></section><aside class="import-aside"><div class="panel import-checklist"><div class="checklist-title"><span>✓</span><div><b>Проверяемые таблицы</b><small>9 листов и связи между ними</small></div></div><div class="import-sheet-list" id="importSheetList"></div></div><div class="privacy-note"><span>♧</span><p id="importPrivacyNote"><b>Важно для демо</b><br>Не загружайте данные, которые нельзя публиковать.</p></div></aside></div>
       </section>
 
       <section class="view" id="view-activity"><div class="page-heading compact-heading"><div><div class="eyebrow">ИСТОРИЯ ИЗМЕНЕНИЙ</div><h1>Журнал действий</h1><p class="heading-sub">Кто, когда и что изменил в паспортах и записях.</p></div><div class="heading-actions"><button class="button button-light" id="auditVerify">Проверить целостность</button><button class="button button-light" id="activityExport">↓ Экспорт журнала</button></div></div><p class="audit-status hidden" id="auditStatus" role="status" aria-live="polite"></p><div class="panel activity-page-panel"><div class="panel-heading"><div><h2>Изменения в системе</h2><p>Сохранённые действия сотрудников</p></div><select class="period-button" id="activityFilter"><option value="all">Все события</option><option value="animal">Карточки</option><option value="record">История животного</option><option value="link">Связи записей</option></select></div><div class="full-activity-list" id="fullActivityList"></div></div></section>
@@ -148,6 +151,6 @@
     <div class="tour-actions"><button class="button button-light" id="tourPrevious" type="button">&#1053;&#1072;&#1079;&#1072;&#1076;</button><button class="button button-primary" id="tourNext" type="button">&#1044;&#1072;&#1083;&#1077;&#1077;</button></div>
   </section>
   <div class="toast" id="toast" role="status"></div>
-  <script src="app.js?v=20261128-server-login-1"></script>
+  <script src="app.js?v=20261128-public-readiness-1"></script>
 </body>
 </html>

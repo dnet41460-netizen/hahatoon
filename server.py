@@ -133,7 +133,7 @@ class Handler(SimpleHTTPRequestHandler):
         elif path == "/api/config":
             profiles = [{"username": user["username"], "displayName": user["display_name"], "role": user["role"]}
                         for user in DEMO_ACCOUNTS] if DEMO_MODE else []
-            self.send_json(200, {"demoMode": DEMO_MODE, "demoAccounts": profiles})
+            self.send_json(200, {"demoMode": DEMO_MODE, "environment": ENVIRONMENT, "demoAccounts": profiles})
         elif path == "/api/me":
             user = self.current_user()
             if not user:
