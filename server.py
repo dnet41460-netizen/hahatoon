@@ -1,0 +1,453 @@
+"""Loopback-only HTTP API and static server for the BoviID hackathon MVP."""
+from __future__ import annotations
+
+import json
+import hashlib
+import mimetypes
+import re
+import uuid
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from domain import analyze_book, canonical_inj, normalize_date, parse_csv, parse_xlsx
+from demo_data import demo_result
+from storage import Store
+
+ROOT = Path(__file__).resolve().parent
+STORE = Store(ROOT / ".boviid" / "boviid.sqlite3")
+MAX_UPLOAD = 25 * 1024 * 1024
+MAX_JSON = 1024 * 1024
+
+# These are demonstration workflows, not an authentication system. The server
+# validates the selected demo role for each write; the app remains bound to localhost.
+ROLE_TYPES = {
+    "Зоотехник": {"insemination", "movement", "exit"},
+    "Ветеринар": {"vet", "vaccine"},
+    "Оператор": {"milk", "calving"},
+    "Руководитель": set(),
+}
+ROLE_KEYS = {"zootech": "Зоотехник", "vet": "Ветеринар", "operator": "Оператор", "manager": "Руководитель"}
+ROLE_CODES = {value: key for key, value in ROLE_KEYS.items()}
+WRITE_ROLES = {"Зоотехник"}
+RECORD_LABELS = {
+    "insemination": "Осеменение", "calving": "Отёл", "milk": "Контрольная дойка",
+    "vet": "Ветеринарная запись", "vaccine": "Ветмероприятие", "movement": "Перемещение", "exit": "Выбытие",
+}
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(ROOT), **kwargs)
+
+    def log_message(self, fmt, *args):
+        print("[BoviID] " + (fmt % args))
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:")
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/api/health":
+            self.send_json(200, {"ok": True, "service": "BoviID", "storage": "SQLite", "localOnly": True})
+        elif path == "/api/demo":
+            result = demo_result()
+            result["isDemo"] = True
+            if STORE.save_import(result):
+                STORE.clear_links()
+            self.send_json(200, merge_persisted_state(result))
+        elif path == "/api/state":
+            imported = STORE.get_import()
+            self.send_json(200, merge_persisted_state(imported or {}))
+        elif path.startswith("/api/"):
+            self.send_json(404, {"error": "Маршрут API не найден"})
+        else:
+            if path == "/":
+                self.path = "/index.html"
+            super().do_GET()
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        if path == "/api/import":
+            self.handle_import()
+        elif path == "/api/animals":
+            self.handle_create_animal()
+        elif path == "/api/events":
+            self.handle_create_event()
+        elif path == "/api/links":
+            self.handle_link_record()
+        elif path == "/api/exit-check":
+            self.handle_exit_check()
+        else:
+            self.send_json(404, {"error": "Маршрут API не найден"})
+
+    def do_PUT(self):
+        path = urlparse(self.path).path
+        match = re.fullmatch(r"/api/animals/(.+)", path)
+        if match:
+            self.handle_update_animal(unquote(match.group(1)))
+        elif re.fullmatch(r"/api/records/\d+", path):
+            self.handle_update_record(int(path.rsplit("/", 1)[1]))
+        else:
+            self.send_json(404, {"error": "Маршрут API не найден"})
+
+    def handle_import(self):
+        length = self.content_length(MAX_UPLOAD)
+        if length is None:
+            return
+        content_type = self.headers.get("Content-Type", "")
+        if "multipart/form-data" not in content_type:
+            self.send_json(400, {"error": "Выберите файл Excel или CSV"})
+            return
+        body = self.rfile.read(length)
+        # The standard-library email parser handles multipart boundaries and quoted filenames.
+        from email import policy
+        from email.parser import BytesParser
+        envelope = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + body
+        try:
+            message = BytesParser(policy=policy.default).parsebytes(envelope)
+            upload = next((part for part in message.iter_parts() if part.get_filename()), None)
+            if upload is None:
+                raise ValueError("В запросе нет файла")
+            filename = Path(upload.get_filename()).name
+            payload = upload.get_payload(decode=True) or b""
+            if not payload:
+                raise ValueError("Файл пустой")
+            suffix = Path(filename).suffix.lower()
+            if suffix == ".xlsx":
+                parsed = parse_xlsx(payload, filename)
+            elif suffix == ".csv":
+                parsed = parse_csv(payload, filename)
+            else:
+                self.send_json(415, {"error": "Поддерживаются файлы .xlsx и .csv"})
+                return
+            result = analyze_book(parsed)
+            if STORE.save_import(result, hashlib.sha256(payload).hexdigest()):
+                STORE.clear_links()
+            self.send_json(200, merge_persisted_state(result))
+        except (ValueError, KeyError, OSError) as exc:
+            self.send_json(422, {"error": str(exc) or "Не удалось разобрать файл"})
+        except Exception as exc:
+            print(f"[BoviID] Ошибка импорта: {type(exc).__name__}: {exc}")
+            self.send_json(500, {"error": "Не удалось обработать книгу. Проверьте формат и повторите импорт."})
+
+    def handle_create_animal(self):
+        role = self.demo_role()
+        if role not in WRITE_ROLES:
+            self.send_json(403, {"error": "Создавать карточки может зоотехник"})
+            return
+        body = self.read_json()
+        if body is None:
+            return
+        animal, error = validate_animal(body)
+        if error:
+            self.send_json(422, {"error": error})
+            return
+        existing = current_animals()
+        collisions = [a for a in existing if animal["id"] and a.get("id") == animal["id"]]
+        if collisions:
+            self.send_json(409, {"error": "Такой инвентарный номер уже есть. Проверьте карточку и ИНЖ."})
+            return
+        animal["uid"] = "custom:" + uuid.uuid4().hex
+        animal.setdefault("history", [])
+        audit = STORE.save_animal(animal, role, "create")
+        self.send_json(201, {"animal": animal, "audit": audit})
+
+    def handle_update_animal(self, uid: str):
+        role = self.demo_role()
+        if role not in WRITE_ROLES:
+            self.send_json(403, {"error": "Изменять основные сведения может зоотехник"})
+            return
+        body = self.read_json()
+        if body is None:
+            return
+        animal = next((a for a in current_animals() if a.get("uid") == uid), None)
+        if animal is None:
+            self.send_json(404, {"error": "Карточка животного не найдена"})
+            return
+        before = dict(animal)
+        merged, error = validate_animal({**animal, **body})
+        if error:
+            self.send_json(422, {"error": error})
+            return
+        merged["uid"] = uid
+        merged["history"] = before.get("history", [])
+        merged["milkRecords"] = before.get("milkRecords", [])
+        changes = {k: {"before": before.get(k), "after": merged.get(k)} for k in ("name", "id", "inj", "breed", "group", "status", "mother", "father") if before.get(k) != merged.get(k)}
+        audit = STORE.save_animal(merged, role, "update", changes)
+        self.send_json(200, {"animal": merged, "audit": audit})
+
+    def handle_create_event(self):
+        role = self.demo_role()
+        body = self.read_json()
+        if body is None:
+            return
+        kind = str(body.get("type", ""))
+        if kind not in ROLE_TYPES.get(role, set()):
+            self.send_json(403, {"error": "Для этой записи выберите соответствующую роль"})
+            return
+        uid = str(body.get("uid", ""))
+        animal = next((a for a in current_animals() if a.get("uid") == uid), None)
+        if animal is None:
+            self.send_json(404, {"error": "Выберите животное из реестра"})
+            return
+        date = normalize_date(body.get("date"))
+        if date["status"] not in ("ok",):
+            self.send_json(422, {"error": "Укажите корректную дату события"})
+            return
+        record = {key: safe_value(body.get(key)) for key in ("diagnosis", "medicine", "dose", "result", "activity", "method", "bull", "ultrasoundDate", "ultrasoundResult", "from", "to", "reason", "weight", "milk", "fat", "protein", "scc", "calfSex", "calfWeight", "calfId", "lactation", "calvingCourse", "act", "exitType", "courseDays", "milkWaitDays", "batch") if body.get(key) not in (None, "")}
+        required = {"vet": ("diagnosis", "Диагноз"), "vaccine": ("activity", "Мероприятие"), "insemination": ("bull", "Бык"), "movement": ("to", "Новая группа"), "exit": ("reason", "Причина выбытия"), "milk": ("milk", "Удой"), "calving": ("calfSex", "Пол телёнка")}
+        required_field, required_label = required[kind]
+        if not record.get(required_field):
+            self.send_json(422, {"error": f"Заполните поле «{required_label}»"})
+            return
+        if kind == "exit" and not body.get("confirmed"):
+            self.send_json(409, {"error": "Сначала проверьте паспорт перед выбытием", "needsConfirmation": True, "readiness": self.exit_readiness(animal)})
+            return
+        record.update({"uid": uid, "type": kind, "date": date["value"], "animalName": animal.get("name", ""), "inventory": animal.get("id", "")})
+        for field in ("milk", "fat", "protein", "scc", "weight", "calfWeight", "lactation", "courseDays", "milkWaitDays"):
+            if field in record:
+                try:
+                    record[field] = float(str(record[field]).replace(",", "."))
+                except (TypeError, ValueError):
+                    self.send_json(422, {"error": f"Поле «{field}» должно быть числом"})
+                    return
+        item, audit = STORE.create_record(record, role)
+        response = {"record": item, "audit": audit}
+        if kind == "exit":
+            old_status = animal.get("status", "")
+            animal["status"] = "выбыла"
+            response["animal"] = animal
+            response["animalAudit"] = STORE.save_animal(animal, role, "update", {"status": {"before": old_status, "after": "выбыла"}})
+        self.send_json(201, response)
+
+    def handle_update_record(self, record_id: int):
+        role = self.demo_role()
+        body = self.read_json()
+        if body is None:
+            return
+        old = STORE.get_record(record_id)
+        if not old:
+            self.send_json(404, {"error": "Запись не найдена или загружена только из исходной книги"})
+            return
+        if old.get("type") not in ROLE_TYPES.get(role, set()):
+            self.send_json(403, {"error": "Эту запись может изменить сотрудник соответствующего профиля"})
+            return
+        date = normalize_date(body.get("date", old.get("date")))
+        if date["status"] != "ok":
+            self.send_json(422, {"error": "Укажите корректную дату события"})
+            return
+        allowed = ("diagnosis", "medicine", "dose", "result", "activity", "method", "bull", "ultrasoundDate", "ultrasoundResult", "from", "to", "reason", "weight", "milk", "fat", "protein", "scc", "calfSex", "calfWeight", "calfId", "lactation", "calvingCourse", "act", "exitType", "courseDays", "milkWaitDays", "batch")
+        changes = {key: safe_value(body[key]) for key in allowed if key in body}
+        changes["date"] = date["value"]
+        for field in ("milk", "fat", "protein", "scc", "weight", "calfWeight", "lactation", "courseDays", "milkWaitDays"):
+            if field in changes:
+                try:
+                    changes[field] = float(str(changes[field]).replace(",", "."))
+                except (TypeError, ValueError):
+                    self.send_json(422, {"error": f"Поле «{field}» должно быть числом"})
+                    return
+        result = STORE.update_record(record_id, changes, role)
+        if not result:
+            self.send_json(404, {"error": "Запись уже удалена"})
+            return
+        record, audit = result
+        self.send_json(200, {"record": record, "audit": audit})
+
+    def handle_exit_check(self):
+        role = self.demo_role()
+        if "exit" not in ROLE_TYPES.get(role, set()):
+            self.send_json(403, {"error": "Проверку выбытия может начать зоотехник"})
+            return
+        body = self.read_json()
+        if body is None:
+            return
+        animal = next((a for a in current_animals() if a.get("uid") == body.get("uid")), None)
+        if animal is None:
+            self.send_json(404, {"error": "Выберите животное из реестра"})
+            return
+        self.send_json(200, {"readiness": self.exit_readiness(animal)})
+
+    def exit_readiness(self, animal: dict) -> dict:
+        checks = [
+            {"label": "ИНЖ заполнен и распознан", "ok": animal.get("injStatus") in ("valid", "normalized")},
+            {"label": "Указана дата рождения", "ok": animal.get("birthStatus") in ("ok", "review") and bool(animal.get("birth"))},
+            {"label": "Заполнено происхождение", "ok": bool(animal.get("mother") or animal.get("father") or animal.get("origin"))},
+            {"label": "Есть история животного", "ok": bool(animal.get("history"))},
+        ]
+        return {"animal": animal.get("name") or animal.get("id"), "checks": checks, "ready": all(x["ok"] for x in checks), "requiresConfirmation": True}
+
+    def handle_link_record(self):
+        role = self.demo_role()
+        if role not in ("Зоотехник", "Ветеринар"):
+            self.send_json(403, {"error": "Связывать записи с паспортом может зоотехник или ветеринар"})
+            return
+        body = self.read_json()
+        if body is None:
+            return
+        sheet, source_row, uid = str(body.get("sheet", "")), body.get("row"), str(body.get("uid", ""))
+        imported = STORE.get_import()
+        diagnostic_rows = imported.get("diagnostics", {}).get("vetAmbiguous", []) if imported else []
+        match = next((x for x in diagnostic_rows if str(x.get("row")) == str(source_row) and x.get("sheet") == sheet), None)
+        if not match or uid not in {x.get("uid") for x in match.get("candidates", [])}:
+            self.send_json(422, {"error": "Выберите одного из предложенных кандидатов для этой записи"})
+            return
+        audit = STORE.save_link(sheet, int(source_row), uid, role)
+        self.send_json(200, {"state": merge_persisted_state(imported), "audit": audit})
+
+    def demo_role(self) -> str:
+        return ROLE_KEYS.get(self.headers.get("X-Demo-Role", ""), "")
+
+    def content_length(self, limit: int) -> int | None:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_json(400, {"error": "Некорректный размер запроса"})
+            return None
+        if length <= 0:
+            self.send_json(400, {"error": "Пустой запрос"})
+            return None
+        if length > limit:
+            self.send_json(413, {"error": f"Размер файла превышает лимит {limit // (1024*1024)} МБ"})
+            return None
+        return length
+
+    def read_json(self) -> dict | None:
+        length = self.content_length(MAX_JSON)
+        if length is None:
+            return None
+        try:
+            value = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(value, dict):
+                raise ValueError
+            return value
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            self.send_json(400, {"error": "Некорректный JSON"})
+            return None
+
+    def send_json(self, status: int, payload: dict):
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
+
+
+def safe_value(value):
+    if isinstance(value, (dict, list)):
+        return ""
+    return str(value).strip()[:2000]
+
+
+def validate_animal(value: dict) -> tuple[dict, str | None]:
+    animal = {key: safe_value(value.get(key, "")) for key in ("id", "injOriginal", "name", "sex", "breed", "breedOriginal", "birth", "birthOriginal", "mother", "father", "origin", "group", "groupOriginal", "status", "note")}
+    animal["id"] = animal["id"].removesuffix(".0")
+    animal["name"] = animal["name"][:100]
+    if not animal["id"]:
+        return {}, "Укажите инвентарный номер"
+    if len(animal["id"]) > 40:
+        return {}, "Инвентарный номер слишком длинный"
+    if not animal["name"]:
+        return {}, "Укажите кличку животного"
+    inj, inj_status = canonical_inj(animal["injOriginal"] or value.get("inj", ""))
+    animal["inj"] = inj
+    animal["injStatus"] = inj_status
+    date = normalize_date(animal["birth"])
+    if animal["birth"] and date["status"] not in ("ok", "review"):
+        return {}, "Проверьте дату рождения"
+    if date["value"]:
+        animal["birth"] = date["value"]
+    animal["birthStatus"] = date["status"]
+    animal["uid"] = str(value.get("uid") or "")
+    animal["history"] = value.get("history", []) if isinstance(value.get("history", []), list) else []
+    animal["milkRecords"] = value.get("milkRecords", []) if isinstance(value.get("milkRecords", []), list) else []
+    for key in ("milk", "fat", "protein", "scc", "avgMilk"):
+        try:
+            animal[key] = float(value.get(key) or 0)
+        except (ValueError, TypeError):
+            animal[key] = 0
+    return animal, None
+
+
+def current_animals() -> list[dict]:
+    imported = STORE.get_import()
+    base = list(imported.get("animals", [])) if imported else []
+    overrides = STORE.animal_overrides()
+    found = {a.get("uid") for a in base}
+    merged = [{**a, **overrides[a["uid"]]} if a.get("uid") in overrides else a for a in base]
+    merged.extend(a for uid, a in overrides.items() if uid not in found)
+    return merged
+
+
+def merge_persisted_state(imported: dict) -> dict:
+    animals = current_animals()
+    links = STORE.links()
+    diagnostics = imported.get("diagnostics", {})
+    resolved_rows = []
+    unresolved_rows = []
+    animal_by_uid = {a.get("uid"): a for a in animals}
+    vet_rows = {str(r.get("_row")): r for r in imported.get("sheets", {}).get("Ветжурнал", {}).get("rows", [])}
+    for item in diagnostics.get("vetAmbiguous", []):
+        resolved_uid = links.get(f"{item.get('sheet')}:{item.get('row')}")
+        target = animal_by_uid.get(resolved_uid)
+        source = vet_rows.get(str(item.get("row")))
+        if not target or not source:
+            unresolved_rows.append(item)
+            continue
+        date = normalize_date(source.get("Дата"))
+        event = {"type": "vet", "date": date["value"] or str(source.get("Дата") or ""), "diagnosis": str(source.get("Диагноз") or ""), "medicine": str(source.get("Препарат") or ""), "dose": str(source.get("Доза") or ""), "courseDays": source.get("Курс, дн."), "milkWaitDays": source.get("Ожидание по молоку, дн."), "veterinarian": str(source.get("Ветврач") or ""), "row": source.get("_row"), "manuallyLinked": True}
+        if not any(x.get("type") == "vet" and x.get("row") == event["row"] for x in target.get("history", [])):
+            target.setdefault("history", []).append(event)
+        resolved_rows.append({**item, "resolvedUid": resolved_uid, "resolved": True})
+    record_map = STORE.records()
+    for animal in animals:
+        extra = record_map.get(animal.get("uid", ""), [])
+        if extra:
+            animal["history"] = [*animal.get("history", []), *extra]
+        animal["history"].sort(key=lambda x: (x.get("date") or "", x.get("row") or x.get("recordId") or 0))
+    diagnostics = {**diagnostics, "vetAmbiguous": resolved_rows + unresolved_rows}
+    diagnostics.setdefault("summary", {})["ambiguousVetLinks"] = len(unresolved_rows)
+    diagnostics["summary"]["resolvedVetLinks"] = len(resolved_rows)
+    diagnostics["summary"]["unresolvedVetLinks"] = len(unresolved_rows)
+    return {**imported, "imported": bool(imported.get("sheets")), "animals": animals, "records": record_map, "audit": STORE.audit(), "diagnostics": diagnostics, "importReport": STORE.import_report()}
+
+
+def main():
+    seed_sample_if_empty()
+    host, port = "127.0.0.1", 8000
+    server = ThreadingHTTPServer((host, port), Handler)
+    print(f"BoviID is running locally: http://{host}:{port}")
+    print("Press Ctrl+C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nBoviID stopped.")
+    finally:
+        server.server_close()
+
+
+def seed_sample_if_empty():
+    if STORE.get_import():
+        return False
+    sample_path = ROOT / "data" / "sample" / "workbook.json"
+    if not sample_path.exists():
+        print("BoviID sample data is missing; import an Excel workbook to continue.")
+        return False
+    with sample_path.open("r", encoding="utf-8") as stream:
+        book = json.load(stream)
+    result = analyze_book(book)
+    result["isDemo"] = True
+    result["fileName"] = book.get("fileName", "Обезличенная демонстрационная выборка")
+    created = STORE.save_import(result, hashlib.sha256(sample_path.read_bytes()).hexdigest())
+    if created:
+        print(f"Loaded anonymized demo sample: {len(result.get('animals', []))} animals.")
+    return created
+
+
+if __name__ == "__main__":
+    main()

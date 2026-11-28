@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f5f7f2">
+  <title>BoviID — цифровой паспорт КРС</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" id="brandLink" href="#overview" aria-label="BoviID, главная">
+        <span class="brand-mark"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M12 15 6 9M36 15l6-6M15 17c0-6 4-9 9-9s9 3 9 9v11c0 7-4 12-9 12s-9-5-9-12V17Z"/><path d="M17 20h.1M31 20h.1M20 29c2 2 6 2 8 0M18 15l-5 4m17-4 5 4"/></svg></span>
+        <span><b>Bovi<span>ID</span></b><small>Управление стадом</small></span>
+      </a>
+
+      <div class="workspace-select"><span class="farm-avatar">С</span><span class="farm-name"><b>СКО · Молочный комплекс</b><small>Северо-Казахстанская обл.</small></span><span class="chevron">⌄</span></div>
+
+      <div class="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+      <nav class="nav-list" aria-label="Основная навигация">
+        <button class="nav-item active" data-view="overview"><span class="nav-icon">◫</span>Обзор</button>
+        <button class="nav-item" data-view="animals"><span class="nav-icon">♧</span>Животные <span class="nav-count" id="animalNavCount">8</span></button>
+        <button class="nav-item" data-view="tasks"><span class="nav-icon">☷</span>Задачи <span class="nav-dot"></span></button>
+        <button class="nav-item" data-view="analytics"><span class="nav-icon">⌁</span>Аналитика</button>
+        <button class="nav-item" data-view="quality"><span class="nav-icon">⚠</span>Качество данных <span class="nav-count" id="qualityNavCount">—</span></button>
+      </nav>
+      <div class="nav-caption nav-caption-spaced">ДАННЫЕ</div>
+      <nav class="nav-list" aria-label="Данные">
+        <button class="nav-item" data-view="import"><span class="nav-icon">⇧</span>Импорт Excel</button>
+        <button class="nav-item" data-view="activity"><span class="nav-icon">◷</span>Журнал событий</button>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="help-card"><span class="help-icon">✳</span><b>Всё о животном — в одном месте</b><p>Откройте карточку по инвентарному номеру и посмотрите полную историю.</p><button data-view="animals">Открыть реестр <span>↗</span></button></div>
+        <div class="user-card"><span class="user-avatar">АК</span><span><b>Айгерим К.</b><small id="userRoleLabel">Зоотехник</small></span><button class="more-button" id="moreProfileButton" aria-label="Выбрать роль">···</button></div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <button class="mobile-menu" id="mobileMenu" aria-label="Открыть меню">☰</button>
+        <div class="breadcrumbs"><span>Комплекс СКО</span><i>/</i><b id="breadcrumbCurrent">Обзор</b></div>
+        <div class="top-actions">
+          <label class="role-control"><span>Роль</span><select id="roleSelect" aria-label="Выбрать роль"><option>Зоотехник</option><option>Ветеринар</option><option>Оператор</option><option>Руководитель</option></select></label>
+          <button class="icon-button" id="searchToggle" aria-label="Поиск">⌕</button>
+          <button class="icon-button notice-button" id="noticeButton" aria-label="Уведомления">♧<i></i></button>
+          <span class="top-avatar">АК</span>
+        </div>
+      </header>
+
+      <div class="search-row hidden" id="searchRow"><span>⌕</span><input id="globalSearch" placeholder="Найдите животное по кличке, инв. номеру или ИНЖ…"><kbd>Esc</kbd></div>
+
+      <section class="view active-view" id="view-overview">
+        <div class="page-heading">
+          <div><div class="eyebrow"><span class="live-pulse"></span><span id="dashboardEyebrow">ПАНЕЛЬ СТАДА</span> <span class="eyebrow-sep">·</span> <span id="todayDate">СЕГОДНЯ</span></div><h1 id="dashboardTitle">Доброе утро, Айгерим <span class="wave">✳</span></h1><p class="heading-sub" id="dashboardSubtitle">Вот что происходит на комплексе сегодня.</p></div>
+          <div class="heading-actions"><button class="button button-light" id="exportButton"><span>↓</span>Скачать отчёт</button><button class="button button-primary" id="addAnimalButton"><span>＋</span>Добавить животное</button></div>
+        </div>
+
+        <div class="demo-banner" id="demoBanner"><span class="demo-banner-icon">✳</span><span><b>Демонстрационный набор</b><small>Вымышленные карточки. Импортируйте книгу или откройте встроенный сценарий с ошибками данных.</small></span><button id="loadDemoButton">Открыть сценарий <span>→</span></button><button class="banner-close" id="closeBanner" aria-label="Скрыть">×</button></div>
+
+        <div class="metric-grid" id="metricGrid" aria-live="polite"></div>
+
+        <div class="content-grid">
+          <section class="panel herd-panel">
+            <div class="panel-heading"><div><h2>Состав стада</h2><p>Распределение животных по производственным группам</p></div><select class="period-button" id="herdPeriod" aria-label="Статус животных"><option value="active">В стаде</option><option value="all">Все статусы</option></select></div>
+            <div class="herd-chart-wrap"><div class="donut-chart" id="herdDonut"><div class="donut-center"><b id="donutTotal">1 284</b><span>животных</span></div></div><div class="herd-legend" id="herdLegend"></div></div>
+            <div class="panel-footer"><span><i class="status-dot green"></i><span id="dataUpdatedHint">Демонстрационные значения</span></span><button data-view="animals" class="text-link">Весь реестр <span>↗</span></button></div>
+          </section>
+          <section class="panel milk-panel">
+            <div class="panel-heading"><div><h2>Динамика удоя</h2><p>Средний суточный удой, кг на корову</p></div><select class="period-button" id="milkPeriod" aria-label="Период графика"><option value="7">7 дней</option><option value="30">30 дней</option><option value="90">90 дней</option></select></div>
+            <div class="chart-summary"><strong id="chartMilkValue">31,4 <small>кг</small></strong><span class="trend-up">↗ 1,8% <small>к прошлой неделе</small></span></div>
+            <div class="line-chart" id="milkChart" aria-label="График удоя за последние семь дней"></div>
+        <div class="chart-x-axis" id="milkAxis"><span>—</span><span>—</span><span>—</span><span>—</span><span>—</span><span>—</span><span>—</span></div>
+          </section>
+        </div>
+
+        <div class="content-grid lower-grid">
+          <section class="panel attention-panel"><div class="panel-heading"><div><h2><span id="attentionHeading">Требуют внимания</span> <span class="heading-count" id="attentionCount">4</span></h2><p id="attentionSubtitle">Ближайшие события по животным</p></div><button data-view="tasks" class="text-link">Все задачи <span>↗</span></button></div><div class="attention-list" id="attentionList"></div></section>
+          <section class="panel activity-panel"><div class="panel-heading"><div><h2>Последние события</h2><p>Что изменилось в цифровых паспортах</p></div><button data-view="activity" class="text-link">Журнал <span>↗</span></button></div><div class="activity-list" id="activityList"></div></section>
+        </div>
+        <footer class="page-foot"><span>© 2026 BoviID</span><span><i></i><span id="syncState">Локальная база готова</span></span><button class="footer-link" data-view="import">Импорт данных ↗</button></footer>
+      </section>
+
+      <section class="view" id="view-animals">
+        <div class="page-heading compact-heading"><div><div class="eyebrow">ЦИФРОВЫЕ ПАСПОРТА</div><h1>Животные</h1><p class="heading-sub">Единый реестр и полная история каждого животного.</p></div><div class="heading-actions"><button class="button button-light" id="animalExport">↓ Экспорт CSV</button><button class="button button-primary" id="addAnimalButton2">＋ Добавить животное</button></div></div>
+        <div class="panel table-panel"><div class="table-toolbar"><div class="table-search"><span>⌕</span><input id="animalSearch" placeholder="Поиск по кличке, номеру или породе"></div><div class="filter-group"><select id="statusFilter"><option value="all">Все статусы</option><option value="в стаде">В стаде</option><option value="карантин">Карантин</option><option value="выбыла">Выбыла</option></select><select id="groupFilter"><option value="all">Все группы</option></select><button class="button button-light small-button" id="clearFilters">Сбросить</button></div></div><div class="table-scroll"><table><thead><tr><th>ЖИВОТНОЕ</th><th>ИНВ. № / ИНЖ</th><th>ПОРОДА</th><th>ГРУППА</th><th>ПОСЛЕДНИЙ УДОЙ</th><th>СТАТУС</th><th></th></tr></thead><tbody id="animalRows"></tbody></table></div><div class="table-bottom"><span id="tableResultCount">Показано 8 животных</span><div class="pagination" id="animalPagination"></div></div></div>
+      </section>
+
+      <section class="view" id="view-tasks">
+        <div class="page-heading compact-heading"><div><div class="eyebrow" id="tasksEyebrow">ПЛАН РАБОТЫ</div><h1 id="tasksTitle">Задачи и события</h1><p class="heading-sub" id="tasksSubtitle">Предстоящие действия по животным и контрольные сроки.</p></div><div class="heading-actions"><button class="button button-primary" id="addTaskButton">＋ Новое событие</button></div></div>
+        <div class="task-summary-grid"><div class="task-summary"><span class="task-summary-icon task-red">!</span><span><b id="taskUrgent">—</b><small id="taskUrgentLabel">Акты на сверке</small></span></div><div class="task-summary"><span class="task-summary-icon task-amber">◷</span><span><b id="taskToday">—</b><small id="taskTodayLabel">Без результата УЗИ</small></span></div><div class="task-summary"><span class="task-summary-icon task-blue">↗</span><span><b id="taskWeek">—</b><small id="taskWeekLabel">Пропуски и аномалии</small></span></div><div class="task-summary"><span class="task-summary-icon task-green">✓</span><span><b id="taskResolved">—</b><small id="taskResolvedLabel">Связано вручную</small></span></div></div>
+        <div class="panel tasks-panel"><div class="panel-heading"><div><h2>Очередь сверки</h2><p>Проблемные цепочки и записи, которым требуется внимание специалиста</p></div><select class="period-button" id="taskFilter"><option value="all">Все проверки</option><option value="vet">Ветеринария</option><option value="repro">Воспроизводство</option><option value="milk">Контрольные дойки</option></select></div><div id="taskList" class="task-list"></div></div>
+      </section>
+
+      <section class="view" id="view-analytics">
+        <div class="page-heading compact-heading"><div><div class="eyebrow">ПОКАЗАТЕЛИ КОМПЛЕКСА</div><h1>Аналитика</h1><p class="heading-sub">Сводные показатели и качество данных по стаду.</p></div><div class="heading-actions"><button class="button button-light" id="analyticsExport">↓ Скачать сводку</button></div></div>
+        <div class="metric-grid analytics-metrics"><article class="metric-card"><div class="metric-top"><span>Средний удой</span><span class="metric-icon icon-blue">◉</span></div><div class="metric-value" id="analyticsMilk">31,4<small> кг</small></div><div class="metric-foot"><span class="trend-up">↗ 1,8%</span><span>за последнюю неделю</span></div></article><article class="metric-card"><div class="metric-top"><span>Средний жир</span><span class="metric-icon icon-amber">◌</span></div><div class="metric-value" id="analyticsFat">3,82<small>%</small></div><div class="metric-foot"><span class="foot-label">По последнему контролю</span></div></article><article class="metric-card"><div class="metric-top"><span>Средний белок</span><span class="metric-icon icon-violet">◌</span></div><div class="metric-value" id="analyticsProtein">3,24<small>%</small></div><div class="metric-foot"><span class="foot-label">По последнему контролю</span></div></article><article class="metric-card"><div class="metric-top"><span>Качество данных</span><span class="metric-icon metric-icon-ok">✓</span></div><div class="metric-value" id="analyticsQuality">93<small>%</small></div><div class="metric-foot"><span class="trend-good">↗ 4,2%</span><span>за последние 30 дней</span></div></article></div>
+        <div class="content-grid analytics-grid"><section class="panel"><div class="panel-heading"><div><h2>Стадо по группам</h2><p>Численность и доля животных</p></div></div><div id="groupBars" class="group-bars"></div></section><section class="panel"><div class="panel-heading"><div><h2>Полнота цифровых паспортов</h2><p>Каких сведений не хватает</p></div></div><div id="dataQualityList" class="quality-list"></div></section></div>
+      </section>
+
+      <section class="view" id="view-import">
+        <div class="page-heading compact-heading"><div><div class="eyebrow">ПОДГОТОВКА ДАННЫХ</div><h1>Импорт данных</h1><p class="heading-sub">Загрузите книгу кейса или CSV-реестр — BoviID проверит значения и связи.</p></div></div>
+        <div class="import-layout"><section class="panel import-panel"><div class="import-drop" id="dropZone"><div class="upload-icon">⇧</div><h2>Перетащите файл сюда</h2><p>Поддерживаются книга .xlsx и таблица .csv</p><label class="button button-primary upload-button" for="fileInput">Выбрать файл</label><input id="fileInput" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden><small>Файл обрабатывается локальным сервером и сохраняется в локальную базу. Внешние сервисы не используются.</small></div><div id="importResult" class="import-result hidden"></div></section><aside class="import-aside"><div class="panel import-checklist"><div class="checklist-title"><span>✓</span><div><b>Проверяемые таблицы</b><small>9 листов и связи между ними</small></div></div><div class="import-sheet-list" id="importSheetList"></div></div><div class="privacy-note"><span>♧</span><p><b>Данные остаются на компьютере</b><br>В папку проекта исходная книга не копируется.</p></div></aside></div>
+      </section>
+
+      <section class="view" id="view-activity"><div class="page-heading compact-heading"><div><div class="eyebrow">ИСТОРИЯ ИЗМЕНЕНИЙ</div><h1>Журнал действий</h1><p class="heading-sub">Кто, когда и что изменил в паспортах и записях.</p></div><div class="heading-actions"><button class="button button-light" id="activityExport">↓ Экспорт журнала</button></div></div><div class="panel activity-page-panel"><div class="panel-heading"><div><h2>Изменения в системе</h2><p>Сохранённые действия сотрудников</p></div><select class="period-button" id="activityFilter"><option value="all">Все события</option><option value="animal">Карточки</option><option value="record">История животного</option><option value="link">Связи записей</option></select></div><div class="full-activity-list" id="fullActivityList"></div></div></section>
+
+      <section class="view" id="view-quality">
+        <div class="page-heading compact-heading"><div><div class="eyebrow">СВЕРКА ИМПОРТА</div><h1>Качество данных</h1><p class="heading-sub">Спорные связи и значения показаны отдельно. Исходные строки не теряются.</p></div><div class="heading-actions"><button class="button button-light" id="qualityExport">↓ Скачать список проблем</button></div></div>
+        <div class="quality-kpis" id="qualitySummary"></div>
+        <div class="panel quality-table-panel"><div class="table-toolbar"><div><b id="qualityTitle">Проблемные записи</b><small id="qualityDescription">Выберите тип проверки</small></div><select class="period-button" id="qualityFilter"><option value="all">Все типы</option><option value="inventoryCollisions">Коллизии инвентарных номеров</option><option value="injReview">ИНЖ требует сверки</option><option value="vetAmbiguous">Ветзаписи без однозначной привязки</option><option value="milkAnomalies">Аномалии контрольных доек</option><option value="missingUltrasound">Осеменения без УЗИ</option><option value="calvesMissingRegistry">Телята не внесены в реестр</option><option value="unlinkedExits">Акты выбытия без связи</option><option value="unlinkedMovements">Перемещения без связи</option><option value="dateReview">Даты требуют проверки</option><option value="unrecognizedVariants">Неизвестные варианты справочников</option></select></div>
+          <div class="table-scroll"><table><thead><tr><th>ПРОВЕРКА</th><th>ЛИСТ / СТРОКА</th><th>ИСХОДНОЕ ЗНАЧЕНИЕ</th><th>ДЕТАЛИ / КАНДИДАТЫ</th><th></th></tr></thead><tbody id="qualityRows"></tbody></table></div><div class="table-bottom"><span id="qualityResultCount">Импортируйте книгу для проверки</span></div></div>
+        <div class="feature-note"><b>Контроль перед выбытием</b><p>Перед оформлением выбытия BoviID проверяет ИНЖ, дату рождения, сведения о происхождении и наличие истории. Недостающие данные не блокируют работу молча: специалист видит список проверок и подтверждает решение отдельно.</p></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-backdrop hidden" id="modalBackdrop"><section class="modal" id="animalModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><button class="modal-close" id="modalClose" aria-label="Закрыть">×</button><div id="modalContent"></div></section></div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="app.js?v=20261128-role-dashboards-2"></script>
+</body>
+</html>

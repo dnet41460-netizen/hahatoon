@@ -1,0 +1,209 @@
+import http.client
+import json
+import re
+import threading
+import unittest
+import uuid
+import zipfile
+from pathlib import Path
+from urllib.parse import quote
+
+import domain
+import server
+from demo_data import demo_result
+from storage import Store
+
+ROLE_HEADERS = {"Зоотехник":"zootech", "Ветеринар":"vet", "Оператор":"operator", "Руководитель":"manager"}
+
+
+def minimal_xlsx():
+    """Create a tiny standards-shaped XLSX registry without third-party packages."""
+    headers = ["Инв. №", "ИНЖ", "Кличка", "Порода", "Дата рождения", "Группа", "Статус"]
+    values = ["9001", "KZ T1 98581599", "Тестовая", "голшт.", "23.04.22", "дойн.1", "в стаде"]
+    def inline(row, col, value):
+        return f'<c r="{col}{row}" t="inlineStr"><is><t>{value}</t></is></c>'
+    letters = "ABCDEFG"
+    cells = "".join(inline(1, letters[i], value) for i, value in enumerate(headers))
+    cells += "".join(inline(2, letters[i], value) for i, value in enumerate(values))
+    sheet = f'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">{"".join(inline(1,letters[i],v) for i,v in enumerate(headers))}</row><row r="2">{"".join(inline(2,letters[i],v) for i,v in enumerate(values))}</row></sheetData></worksheet>'
+    out = __import__("io").BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>')
+        z.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Реестр" sheetId="1" r:id="rId1"/></sheets></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+        z.writestr("xl/worksheets/sheet1.xml", sheet)
+    return out.getvalue()
+
+
+class DomainTests(unittest.TestCase):
+    def test_date_normalization_and_review(self):
+        self.assertEqual(domain.normalize_date("2022-06-07")["value"], "2022-06-07")
+        self.assertEqual(domain.normalize_date("08.06.2022")["value"], "2022-06-08")
+        self.assertEqual(domain.normalize_date("23.04.22")["value"], "2022-04-23")
+        self.assertEqual(domain.normalize_date("14/07/2026")["value"], "2026-07-14")
+        self.assertEqual(domain.normalize_date("06/07/2022")["status"], "review")
+        self.assertEqual(domain.normalize_date("31.02.2022")["status"], "invalid")
+
+    def test_inj_cleaning_keeps_review_state(self):
+        self.assertEqual(domain.canonical_inj("KZ T1 98581599"), ("KZT198581599", "normalized"))
+        self.assertEqual(domain.canonical_inj("kzt143738613"), ("KZT143738613", "normalized"))
+        self.assertEqual(domain.canonical_inj("T126346630"), ("T126346630", "valid"))
+        self.assertEqual(domain.canonical_inj("not-an-inj")[1], "requires_review")
+
+    def test_demo_diagnostics_do_not_merge_inventory_collisions(self):
+        data = demo_result()
+        self.assertEqual(len(data["animals"]), 5)
+        self.assertEqual(data["diagnostics"]["summary"]["inventoryCollisions"], 1)
+        collisions = [a for a in data["animals"] if a["id"] == "1027"]
+        self.assertEqual(len({a["uid"] for a in collisions}), 2)
+        self.assertEqual(data["diagnostics"]["summary"]["ambiguousVetLinks"], 2)
+        self.assertEqual(data["diagnostics"]["summary"]["missingUltrasound"], 1)
+        self.assertEqual(data["diagnostics"]["summary"]["calvesMissingRegistry"], 2)
+        self.assertGreaterEqual(data["diagnostics"]["summary"]["milkAnomalies"], 3)
+
+    def test_xlsx_and_csv_parsing(self):
+        result = domain.analyze_book(domain.parse_xlsx(minimal_xlsx(), "sample.xlsx"))
+        self.assertEqual(len(result["animals"]), 1)
+        self.assertEqual(result["animals"][0]["inj"], "KZT198581599")
+        self.assertEqual(result["animals"][0]["breed"], "Голштинская")
+        csv_result = domain.parse_csv("Инв. №;ИНЖ;Кличка\n9002;T126346630;CSV-корова\n".encode("utf-8"), "registry.csv")
+        self.assertEqual(csv_result["sheets"]["Реестр"]["rows"][0]["Кличка"], "CSV-корова")
+
+    def test_publishable_sample_has_300_anonymized_animals_and_provenance(self):
+        sample_path = Path(__file__).resolve().parents[1] / "data" / "sample" / "workbook.json"
+        book = json.loads(sample_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(book["sheets"]), 9)
+        self.assertEqual(len(book["sheets"]["Реестр"]["rows"]), 300)
+        self.assertNotIn("Описание", book["sheets"])
+        self.assertTrue(all(not row.get("Кличка") or re.fullmatch(r"КРС-\d{4}", row["Кличка"]) for row in book["sheets"]["Реестр"]["rows"]))
+        result = domain.analyze_book(book)
+        uids = [animal["uid"] for animal in result["animals"]]
+        self.assertEqual(len(uids), len(set(uids)))
+        self.assertGreater(result["normalizationReport"]["normalizedRows"], 0)
+        history = [entry for animal in result["animals"] for entry in animal["history"]]
+        self.assertTrue(history)
+        self.assertTrue(all(entry.get("sourceSheet") and entry.get("sourceRow") for entry in history))
+
+
+class ApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.port = cls.httpd.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.thread.join(timeout=3)
+
+    def setUp(self):
+        if getattr(server, "STORE", None):
+            server.STORE.close()
+        self.db_path = Path(__file__).resolve().parents[1] / ("boviid-test-" + uuid.uuid4().hex + ".sqlite3")
+        server.STORE = Store(self.db_path)
+
+    def tearDown(self):
+        server.STORE.close()
+        for suffix in ("", "-wal", "-shm"):
+            path = Path(str(self.db_path) + suffix)
+            if path.exists():
+                path.unlink()
+
+    def call(self, method, path, payload=None, role="", headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        request_headers = dict(headers or {})
+        if role:
+            request_headers["X-Demo-Role"] = ROLE_HEADERS[role]
+        body = None
+        if payload is not None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            request_headers["Content-Type"] = "application/json"
+        connection.request(method, path, body=body, headers=request_headers)
+        response = connection.getresponse()
+        data = json.loads(response.read().decode("utf-8"))
+        status = response.status
+        connection.close()
+        return status, data
+
+    def test_demo_roles_events_edit_audit_and_exit_check(self):
+        status, data = self.call("GET", "/api/demo")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["diagnostics"]["summary"]["inventoryCollisions"], 1)
+        uid = data["animals"][0]["uid"]
+
+        denied, _ = self.call("POST", "/api/animals", {"id":"9100","name":"Отказ"}, role="Ветеринар")
+        self.assertEqual(denied, 403)
+        created, animal = self.call("POST", "/api/animals", {"id":"9100","name":"Новая корова","injOriginal":"KZ T1 98581599","birth":"2022-06-07","breed":"голшт.","group":"Дойное 1","status":"в стаде"}, role="Зоотехник")
+        self.assertEqual(created, 201)
+        animal_uid = animal["animal"]["uid"]
+        updated, result = self.call("PUT", f"/api/animals/{quote(animal_uid,safe='')}", {"name":"Новая корова 2","id":"9100","status":"карантин"}, role="Зоотехник")
+        self.assertEqual(updated, 200)
+        self.assertEqual(result["animal"]["name"], "Новая корова 2")
+
+        forbidden, _ = self.call("POST", "/api/events", {"uid":uid,"type":"vet","date":"2026-07-14","diagnosis":"Осмотр"}, role="Руководитель")
+        self.assertEqual(forbidden, 403)
+        added, event = self.call("POST", "/api/events", {"uid":uid,"type":"milk","date":"2026-07-14","milk":32.5,"fat":3.8,"protein":3.2}, role="Оператор")
+        self.assertEqual(added, 201)
+        record_id = event["record"]["recordId"]
+        edited, event2 = self.call("PUT", f"/api/records/{record_id}", {"date":"2026-07-15","milk":33.1}, role="Оператор")
+        self.assertEqual(edited, 200)
+        self.assertEqual(event2["record"]["milk"], 33.1)
+
+        linked_item = next(x for x in data["diagnostics"]["vetAmbiguous"] if x["candidates"])
+        candidate = linked_item["candidates"][0]
+        linked, linked_data = self.call("POST", "/api/links", {"sheet":"Ветжурнал","row":linked_item["row"],"uid":candidate["uid"]}, role="Ветеринар")
+        self.assertEqual(linked, 200)
+        linked_state=linked_data["state"]
+        self.assertTrue(next(x for x in linked_state["diagnostics"]["vetAmbiguous"] if x["row"]==linked_item["row"])["resolved"])
+        self.assertEqual(linked_state["diagnostics"]["summary"]["resolvedVetLinks"], 1)
+
+        check, readiness = self.call("POST", "/api/exit-check", {"uid":uid}, role="Зоотехник")
+        self.assertEqual(check, 200)
+        self.assertIn("checks", readiness["readiness"])
+        pending, blocked = self.call("POST", "/api/events", {"uid":uid,"type":"exit","date":"2026-07-16","reason":"Выбраковка"}, role="Зоотехник")
+        self.assertEqual(pending, 409)
+        self.assertTrue(blocked["needsConfirmation"])
+        confirmed, exit_result = self.call("POST", "/api/events", {"uid":uid,"type":"exit","date":"2026-07-16","reason":"Выбраковка","confirmed":True}, role="Зоотехник")
+        self.assertEqual(confirmed, 201)
+        self.assertEqual(exit_result["animal"]["status"], "выбыла")
+        persisted, final_state = self.call("GET", "/api/state")
+        self.assertEqual(persisted, 200)
+        exited = next(a for a in final_state["animals"] if a["uid"] == uid)
+        self.assertEqual(exited["status"], "выбыла")
+        self.assertGreater(len(linked_state["audit"]), 0)
+
+    def test_multipart_xlsx_and_csv_import(self):
+        boundary="BOVIID-UNIT-TEST"
+        def upload(filename, content, content_type):
+            body=(f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n").encode()+content+f"\r\n--{boundary}--\r\n".encode()
+            connection=http.client.HTTPConnection("127.0.0.1",self.port,timeout=20)
+            connection.request("POST","/api/import",body=body,headers={"Content-Type":f"multipart/form-data; boundary={boundary}"})
+            response=connection.getresponse();data=json.loads(response.read().decode("utf-8"));status=response.status;connection.close();return status,data
+        status, data=upload("sample.xlsx",minimal_xlsx(),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.assertEqual(status,200)
+        self.assertEqual(len(data["animals"]),1)
+        self.assertTrue(data["imported"])
+        self.assertEqual(data["importReport"]["summary"]["animals"], 1)
+        batch_id=data["importReport"]["batchId"]
+        status,repeated=upload("sample.xlsx",minimal_xlsx(),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.assertEqual(status,200)
+        self.assertEqual(repeated["importReport"]["batchId"],batch_id)
+        status,csv_data=upload("registry.csv","Инв. №;ИНЖ;Кличка\n9003;T126346630;CSV-ветка\n".encode(),"text/csv")
+        self.assertEqual(status,200)
+        self.assertEqual(csv_data["animals"][0]["name"],"CSV-ветка")
+
+    def test_first_start_seeds_sample_idempotently(self):
+        self.assertTrue(server.seed_sample_if_empty())
+        report = server.STORE.import_report()
+        self.assertFalse(server.seed_sample_if_empty())
+        self.assertEqual(server.STORE.import_report()["batchId"], report["batchId"])
+        imported = server.STORE.get_import()
+        self.assertEqual(len(imported["animals"]), 300)
+        self.assertEqual(len(imported["sheets"]), 9)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
