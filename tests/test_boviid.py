@@ -208,7 +208,7 @@ class ApiTests(unittest.TestCase):
         summary = data["summary"]
         self.assertEqual(summary["animalsTotal"], len(data["animals"]))
         self.assertEqual(sum(summary["groups"].values()), summary["activeHerd"])
-        complete = sum(bool(a.get("inj") and a.get("birth") and a.get("breed") and a.get("history")) for a in data["animals"])
+        complete = sum(bool(a.get("inj") and a.get("birth") and a.get("breed") and a.get("historyCount", len(a.get("history", [])))) for a in data["animals"])
         self.assertEqual(summary["completePassports"], complete)
         self.assertEqual(summary["incompletePassports"] + summary["completePassports"], summary["animalsTotal"])
         uid = data["animals"][0]["uid"]
@@ -274,6 +274,17 @@ class ApiTests(unittest.TestCase):
         status,csv_data=upload("registry.csv","Инв. №;ИНЖ;Кличка\n9003;T126346630;CSV-ветка\n".encode(),"text/csv")
         self.assertEqual(status,200)
         self.assertEqual(csv_data["animals"][0]["name"],"CSV-ветка")
+
+    def test_state_keeps_timeline_lazy_and_loads_it_by_animal(self):
+        status, data = self.call("GET", "/api/demo", role=server.ROLE_KEYS["zootech"])
+        self.assertEqual(status, 200)
+        animal = next(item for item in data["animals"] if item["historyCount"] > 0)
+        self.assertNotIn("history", animal)
+        self.assertGreater(animal["historyCount"], 0)
+        history_status, history = self.call("GET", f"/api/animals/{quote(animal['uid'], safe='')}/history")
+        self.assertEqual(history_status, 200)
+        self.assertEqual(len(history["history"]), animal["historyCount"])
+        self.assertIn("milkTrend", data)
 
     def test_upgrade_from_0001_adds_and_backfills_birth_date(self):
         store = Store(self.db_path)

@@ -192,21 +192,44 @@ class Store:
                 snapshot.value = {"batchId": batch.id}
             else:
                 db.add(AppSnapshot(key="import", value={"batchId": batch.id}))
+            animals = []
+            assignments = []
             for animal in value.get("animals", []):
-                db.add(self._animal_model(animal, batch.id))
+                animals.append(self._animal_model(animal, batch.id))
                 if animal.get("id"):
-                    db.add(InventoryAssignment(animal_uid=animal["uid"], inventory_number=str(animal["id"]),
-                                               valid_from=None, valid_to=None, source_sheet="Реестр", source_row=animal.get("sourceRow"),
-                                               automatically_corrected=bool(animal.get("inventoryOriginal") and animal.get("inventoryOriginal") != animal.get("id")), import_batch_id=batch.id))
+                    assignments.append(InventoryAssignment(animal_uid=animal["uid"], inventory_number=str(animal["id"]),
+                                                           valid_from=None, valid_to=None, source_sheet="Реестр", source_row=animal.get("sourceRow"),
+                                                           automatically_corrected=bool(animal.get("inventoryOriginal") and animal.get("inventoryOriginal") != animal.get("id")), import_batch_id=batch.id))
+            if animals:
+                db.bulk_save_objects(animals)
+                db.flush()
+            if assignments:
+                db.bulk_save_objects(assignments)
+
+            def flush_buffer(buffer):
+                if buffer:
+                    db.bulk_save_objects(buffer)
+                    buffer.clear()
+
+            events = []
+            for animal in value.get("animals", []):
                 for record in animal.get("history", []):
-                    db.add(self._event_model({**record, "uid": animal["uid"]}, batch_id=batch.id))
+                    events.append(self._event_model({**record, "uid": animal["uid"]}, batch_id=batch.id))
+                    if len(events) >= 2000:
+                        flush_buffer(events)
+            flush_buffer(events)
+
+            source_rows = []
             for sheet, sheet_data in value.get("sheets", {}).items():
                 for row in sheet_data.get("rows", []):
                     source_row = row.get("_row")
                     if source_row is None:
                         continue
-                    db.add(ImportSourceRow(import_batch_id=batch.id, source_sheet=sheet, source_row=int(source_row),
-                                           automatically_corrected=_row_was_corrected(sheet, row), raw_data=row))
+                    source_rows.append(ImportSourceRow(import_batch_id=batch.id, source_sheet=sheet, source_row=int(source_row),
+                                                       automatically_corrected=_row_was_corrected(sheet, row), raw_data=row))
+                    if len(source_rows) >= 2000:
+                        flush_buffer(source_rows)
+            flush_buffer(source_rows)
         return True
 
     def get_import(self) -> dict | None:
@@ -278,6 +301,11 @@ class Store:
             for row in rows:
                 out.setdefault(row.animal_uid, []).append(row.payload)
             return out
+
+    def animal_history(self, uid: str) -> list[dict]:
+        with self.Session() as db:
+            rows = db.scalars(select(AnimalEvent).where(AnimalEvent.animal_uid == uid).order_by(AnimalEvent.event_date, AnimalEvent.id)).all()
+            return [row.payload for row in rows]
 
     def get_record(self, record_id: int) -> dict | None:
         with self.Session() as db:

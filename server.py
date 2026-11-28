@@ -134,13 +134,24 @@ class Handler(SimpleHTTPRequestHandler):
             result["isDemo"] = True
             if STORE.save_import(result):
                 STORE.clear_links()
-            self.send_json(200, merge_persisted_state(result))
+            self.send_json(200, client_state(merge_persisted_state(result)))
         elif path == "/api/state":
             if not self.current_user():
                 self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
                 return
             imported = STORE.get_import()
-            self.send_json(200, merge_persisted_state(imported or {}))
+            self.send_json(200, client_state(merge_persisted_state(imported or {})))
+        elif path.startswith("/api/animals/") and path.endswith("/history"):
+            user = self.current_user()
+            if not user:
+                self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
+                return
+            uid = unquote(path[len("/api/animals/"):-len("/history")].strip("/"))
+            animal = next((item for item in current_animals() if item.get("uid") == uid), None)
+            if not animal:
+                self.send_json(404, {"error": "\u0416\u0438\u0432\u043e\u0442\u043d\u043e\u0435 \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u043e"})
+                return
+            self.send_json(200, {"uid": uid, "history": animal.get("history", []), "milkRecords": animal.get("milkRecords", [])})
         elif path.startswith("/api/"):
             self.send_json(404, {"error": "Маршрут API не найден"})
         else:
@@ -220,7 +231,7 @@ class Handler(SimpleHTTPRequestHandler):
             result = analyze_book(parsed)
             if STORE.save_import(result, hashlib.sha256(payload).hexdigest()):
                 STORE.clear_links()
-            self.send_json(200, merge_persisted_state(result))
+            self.send_json(200, client_state(merge_persisted_state(result)))
         except (ValueError, KeyError, OSError) as exc:
             self.send_json(422, {"error": str(exc) or "Не удалось разобрать файл"})
         except Exception as exc:
@@ -389,7 +400,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(422, {"error": "Выберите одного из предложенных кандидатов для этой записи"})
             return
         audit = STORE.save_link(sheet, int(source_row), uid, role)
-        self.send_json(200, {"state": merge_persisted_state(imported), "audit": audit})
+        self.send_json(200, {"state": client_state(merge_persisted_state(imported)), "audit": audit})
 
     def cookie_value(self, name: str) -> str:
         cookie = self.headers.get("Cookie", "")
@@ -622,6 +633,33 @@ def merge_persisted_state(imported: dict) -> dict:
     return {**imported, "imported": bool(imported.get("sheets")), "animals": animals, "records": record_map, "audit": STORE.audit(), "diagnostics": diagnostics, "importReport": import_report, "taskResolutions": STORE.task_resolutions(import_report.get("batchId")),
             "summary": {"animalsTotal": len(animals), "activeHerd": len(active), "groups": groups, "completePassports": complete,
                         "incompletePassports": len(animals) - complete, "passportCompletenessPercent": round(complete / len(animals) * 100) if animals else 0}}
+
+
+def client_state(value: dict) -> dict:
+    """Keep the initial browser payload small; full animal timelines load on demand."""
+    data = value
+    milk_by_date: dict[str, list[dict]] = {}
+    for animal in data.get("animals", []):
+        history = animal.pop("history", []) or []
+        milk_records = animal.pop("milkRecords", []) or []
+        animal["historyCount"] = len(history)
+        animal["historyLoaded"] = False
+        for row in milk_records:
+            date = str(row.get("date") or "")
+            amount = row.get("milk")
+            if not date or not isinstance(amount, (int, float)) or amount <= 0 or amount >= 80 or row.get("anomaly"):
+                continue
+            milk_by_date.setdefault(date, []).append(row)
+    data["milkTrend"] = [{"date": date, **{key: round(sum(float(x[key]) for x in rows if isinstance(x.get(key), (int, float))) / max(1, sum(isinstance(x.get(key), (int, float)) for x in rows)), 2) for key in ("milk", "fat", "protein")}}
+                         for date, rows in sorted(milk_by_date.items())]
+    sheets = data.get("sheets", {})
+    data["sheets"] = {name: {"headers": sheet.get("headers", []), "rows": []} for name, sheet in sheets.items()}
+    diagnostics = data.get("diagnostics", {})
+    for key, rows in list(diagnostics.items()):
+        if isinstance(rows, list) and key not in {"summary"} and len(rows) > 1000:
+            diagnostics.setdefault("resultCounts", {})[key] = len(rows)
+            diagnostics[key] = rows[:1000]
+    return data
 
 
 def main():
