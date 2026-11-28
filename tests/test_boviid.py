@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 import zipfile
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -64,6 +65,18 @@ class DomainTests(unittest.TestCase):
         tied = server.rank_vet_candidates(item, {"date":"", "group":""}, animals)
         self.assertIsNone(tied["recommendedUid"])
         self.assertEqual(tied["recommendationConfidence"], "низкая")
+
+    def test_calculated_calendar_events_follow_configured_rules(self):
+        today = date.today()
+        result = {"animals": [{"uid":"cow-1", "name":"Cow 1", "history":[
+            {"type":"insemination", "date":(today - timedelta(days=30)).isoformat()},
+            {"type":"insemination", "date":(today - timedelta(days=280)).isoformat(),
+             "ultrasoundDate":(today - timedelta(days=250)).isoformat(), "ultrasoundResult":"pregnant"}]}]}
+        events = server.build_event_calendar(result, {"ultrasoundWindowStartDays":30, "ultrasoundWindowEndDays":35,
+                                                      "expectedCalvingDays":280, "dryOffDaysBeforeCalving":60})
+        self.assertEqual({event["type"] for event in events}, {"ultrasound", "calving"})
+        self.assertTrue(all(event["calculated"] for event in events))
+        self.assertTrue(all(event["date"] == today.isoformat() for event in events))
 
     def test_date_normalization_and_review(self):
         self.assertEqual(domain.normalize_date("2022-06-07")["value"], "2022-06-07")

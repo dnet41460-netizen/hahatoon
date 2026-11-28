@@ -737,9 +737,65 @@ def merge_persisted_state(imported: dict) -> dict:
                         "incompletePassports": len(animals) - complete, "passportCompletenessPercent": round(complete / len(animals) * 100) if animals else 0}}
 
 
+def build_event_calendar(value: dict, rules: dict | None = None) -> list[dict]:
+    rules = rules or {}
+    today = calendar_date.today()
+    horizon = today + timedelta(days=30)
+    start_days = max(1, int(rules.get("ultrasoundWindowStartDays", 30)))
+    end_days = max(start_days, int(rules.get("ultrasoundWindowEndDays", 35)))
+    calving_days = max(1, int(rules.get("expectedCalvingDays", 280)))
+    dry_off_days = max(1, int(rules.get("dryOffDaysBeforeCalving", 60)))
+    events = []
+    for animal in value.get("animals", []):
+        history = animal.get("history", []) or []
+        calvings = [str(item.get("date") or "") for item in history if item.get("type") == "calving"]
+        for insemination in history:
+            if insemination.get("type") != "insemination":
+                continue
+            raw_date = normalize_date(insemination.get("date"))
+            try:
+                inseminated = calendar_date.fromisoformat(raw_date.get("value", ""))
+            except (TypeError, ValueError):
+                continue
+            result = str(insemination.get("ultrasoundResult") or "").casefold()
+            if not insemination.get("ultrasoundDate") or not result:
+                due = inseminated + timedelta(days=start_days)
+                if today <= due <= horizon:
+                    events.append({"uid": animal.get("uid"), "animal": animal.get("name") or animal.get("id"),
+                                   "date": due.isoformat(), "type": "ultrasound", "calculated": True,
+                                   "title": "Окно проверки УЗИ открывается",
+                                   "detail": f"Расчётное окно: {due.isoformat()} — {(inseminated + timedelta(days=end_days)).isoformat()}",
+                                   "sourceDate": inseminated.isoformat()})
+                continue
+            is_pregnant = any(term in result for term in ("стель", "берем", "preg"))
+            if not is_pregnant:
+                continue
+            expected = inseminated + timedelta(days=calving_days)
+            exists = any(calving >= inseminated.isoformat() for calving in calvings)
+            if exists:
+                continue
+            if today <= expected <= horizon:
+                events.append({"uid": animal.get("uid"), "animal": animal.get("name") or animal.get("id"),
+                               "date": expected.isoformat(), "type": "calving", "calculated": True,
+                               "title": "Ожидаемый отёл", "detail": f"Расчёт: {calving_days} дней после осеменения",
+                               "sourceDate": inseminated.isoformat()})
+            dry_off = expected - timedelta(days=dry_off_days)
+            if today <= dry_off <= horizon:
+                events.append({"uid": animal.get("uid"), "animal": animal.get("name") or animal.get("id"),
+                               "date": dry_off.isoformat(), "type": "dry_off", "calculated": True,
+                               "title": "Плановый запуск", "detail": f"Расчёт: за {dry_off_days} дней до ожидаемого отёла",
+                               "sourceDate": inseminated.isoformat()})
+    return sorted(events, key=lambda item: (item["date"], item["type"], item["uid"] or ""))
+
+
 def client_state(value: dict) -> dict:
     """Keep the initial browser payload small; full animal timelines load on demand."""
     data = value
+    try:
+        rules = json.loads((ROOT / "data" / "rules.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rules = {}
+    data["calendar"] = build_event_calendar(data, rules)
     milk_by_date: dict[str, list[dict]] = {}
     for animal in data.get("animals", []):
         history = animal.pop("history", []) or []
