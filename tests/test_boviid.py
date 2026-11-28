@@ -86,6 +86,7 @@ class DomainTests(unittest.TestCase):
         history = [entry for animal in result["animals"] for entry in animal["history"]]
         self.assertTrue(history)
         self.assertTrue(all(entry.get("sourceSheet") and entry.get("sourceRow") for entry in history))
+        self.assertTrue(any(record.get("dim") is not None for animal in result["animals"] for record in animal.get("milkRecords", [])))
 
 
 class ApiTests(unittest.TestCase):

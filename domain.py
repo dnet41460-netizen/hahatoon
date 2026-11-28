@@ -357,7 +357,7 @@ def analyze_book(book: dict) -> dict:
         if problem:
             milk_anomalies.append({"sheet": "Контрольные дойки", "row": row.get("_row"), "inventory": text(inv), "date": date["value"] or text(_col(row, ["Test date", "Дата"])), "value": amount, "type": problem})
         if len(candidates) == 1:
-            item = {"date": date["value"] or text(_col(row, ["Test date", "Дата"])), "dateStatus": date["status"], "milk": amount, "fat": _number(_col(row, ["Fat (%)", "Жир"])), "protein": _number(_col(row, ["Protein (%)", "Белок"])), "scc": _number(_col(row, ["SCC (x1000/ml)", "Соматические клетки"])), "row": row.get("_row"), "anomaly": problem}
+            item = {"date": date["value"] or text(_col(row, ["Test date", "Дата"])), "dateStatus": date["status"], "milk": amount, "fat": _number(_col(row, ["Fat (%)", "Жир"])), "protein": _number(_col(row, ["Protein (%)", "Белок"])), "scc": _number(_col(row, ["SCC (x1000/ml)", "Соматические клетки"])), "dim": _number(_col(row, ["DIM", "Days in Milk"])), "row": row.get("_row"), "anomaly": problem}
             milk_by_animal[candidates[0]["uid"]].append(item)
             add_history(candidates[0], {"type": "milk", **item}, "Контрольные дойки", row)
         elif inv and candidates:

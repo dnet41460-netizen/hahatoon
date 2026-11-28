@@ -421,7 +421,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def handle_switch_account(self):
         if not DEMO_MODE:
-            self.send_json(403, {"error": "????? ????-???????? ?????????"})
+            self.send_json(403, {"error": "\u0421\u043c\u0435\u043d\u0430 \u0434\u0435\u043c\u043e-\u0430\u043a\u043a\u0430\u0443\u043d\u0442\u0430 \u043e\u0442\u043a\u043b\u044e\u0447\u0435\u043d\u0430"})
             return
         old_token = self.cookie_value("boviid_session")
         old_hash = session_hash(old_token) if old_token else ""
@@ -434,13 +434,13 @@ class Handler(SimpleHTTPRequestHandler):
             return
         user = STORE.demo_user(str(body.get("username", "")).strip())
         if not user or user.username not in {item["username"] for item in DEMO_ACCOUNTS}:
-            self.send_json(422, {"error": "???????? ???? ?? ??????? ????-????????"})
+            self.send_json(422, {"error": "\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u043e\u0434\u0438\u043d \u0438\u0437 \u0447\u0435\u0442\u044b\u0440\u0451\u0445 \u0434\u0435\u043c\u043e-\u043f\u0440\u043e\u0444\u0438\u043b\u0435\u0439"})
             return
         token = secrets.token_urlsafe(32)
         token_hash = session_hash(token)
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=SESSION_SECONDS)
         if not STORE.replace_session(old_hash, user.id, token_hash, expires_at):
-            self.send_json(401, {"error": "?????? ???????????. ??????? ?????"})
+            self.send_json(401, {"error": "\u0421\u0435\u0441\u0441\u0438\u044f \u0437\u0430\u0432\u0435\u0440\u0448\u0438\u043b\u0430\u0441\u044c. \u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0441\u043d\u043e\u0432\u0430"})
             return
         self.send_json(200, self.user_view(user), cookie=session_cookie(token, SESSION_SECONDS))
 
