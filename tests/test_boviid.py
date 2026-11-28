@@ -2,6 +2,7 @@ import http.client
 import json
 import os
 import re
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -17,6 +18,19 @@ from storage import Store
 from db_models import AnimalEntity
 
 ROLE_USERS = {server.ROLE_KEYS[key]: key for key in ("zootech", "vet", "operator", "manager")}
+
+
+class StorageUrlTests(unittest.TestCase):
+    def test_store_accepts_sqlalchemy_url_string(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "url.sqlite3"
+            store = Store(f"sqlite:///{database_path.as_posix()}")
+            try:
+                self.assertEqual(store.engine.dialect.name, "sqlite")
+                with store.engine.connect() as connection:
+                    self.assertIn("demo_users", store.engine.dialect.get_table_names(connection))
+            finally:
+                store.close()
 
 
 def minimal_xlsx():

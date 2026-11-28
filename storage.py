@@ -11,6 +11,7 @@ from typing import Any
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import URL, create_engine, event, func, inspect, select
+from sqlalchemy.engine.url import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from db_models import (AnimalEntity, AnimalEvent, AppSnapshot, AuditEntry, DemoUser,
@@ -52,6 +53,7 @@ class Store:
                 url = "postgresql+psycopg://" + url[len("postgres://"):]
             elif url.startswith("postgresql://") and "+" not in url.split(":", 1)[0]:
                 url = "postgresql+psycopg://" + url[len("postgresql://"):]
+            url = make_url(url)
             self.path = None
         kwargs: dict[str, Any] = {"future": True, "pool_pre_ping": True}
         if url.get_backend_name() == "sqlite":
