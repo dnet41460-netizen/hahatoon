@@ -323,6 +323,35 @@ class ApiTests(unittest.TestCase):
         status, _ = self.call("GET", "/api/me", headers={"Cookie":new_cookie})
         self.assertEqual(status, 401)
 
+    def test_demo_account_switch_keeps_state_across_five_role_cycles(self):
+        status, demo_data = self.call("GET", "/api/demo", role=server.ROLE_KEYS["zootech"])
+        self.assertEqual(status, 200)
+        cookie = self.session_cookie
+        animal_count = len(demo_data["animals"])
+        self.assertGreater(animal_count, 0)
+        usernames = ["zootech", "vet", "operator", "manager"]
+        for _ in range(5):
+            for username in usernames:
+                connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+                connection.request("POST", "/api/switch-account", body=json.dumps({"username":username}), headers={"Content-Type":"application/json", "Cookie":cookie})
+                response = connection.getresponse()
+                switched = json.loads(response.read().decode("utf-8"))
+                self.assertEqual(response.status, 200)
+                cookie = response.getheader("Set-Cookie", "").split(";", 1)[0]
+                connection.close()
+                role_connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+                role_connection.request("GET", "/api/me", headers={"Cookie":cookie})
+                role_response = role_connection.getresponse()
+                user = json.loads(role_response.read().decode("utf-8"))
+                self.assertEqual(role_response.status, 200)
+                self.assertEqual(user["role"], server.ROLE_KEYS[username])
+                role_connection.request("GET", "/api/state", headers={"Cookie":cookie})
+                state_response = role_connection.getresponse()
+                state = json.loads(state_response.read().decode("utf-8"))
+                self.assertEqual(state_response.status, 200)
+                self.assertEqual(len(state["animals"]), animal_count)
+                role_connection.close()
+
     def test_production_startup_requires_secret(self):
         with patch.object(server, "ENVIRONMENT", "production"), patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(SystemExit):
