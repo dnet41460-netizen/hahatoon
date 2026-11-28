@@ -1,4 +1,6 @@
 import http.client
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -283,6 +285,36 @@ class ApiTests(unittest.TestCase):
         body = response.read()
         self.assertEqual(response.status, 200)
         self.assertIn(b'id="view-experts"', body)
+        connection.close()
+
+    def test_html_assets_are_hash_versioned_and_api_can_be_gzipped(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        connection.request("GET", "/")
+        response = connection.getresponse()
+        page = response.read().decode("utf-8")
+        self.assertEqual(response.status, 200)
+        app_hash = hashlib.sha256((server.ROOT / "app.js").read_bytes()).hexdigest()[:16]
+        styles_hash = hashlib.sha256((server.ROOT / "styles.css").read_bytes()).hexdigest()[:16]
+        self.assertIn(f"/app.js?v={app_hash}", page)
+        self.assertIn(f"/styles.css?v={styles_hash}", page)
+        connection.request("GET", f"/app.js?v={app_hash}")
+        asset = connection.getresponse()
+        self.assertIn("immutable", asset.getheader("Cache-Control", ""))
+        asset.read()
+        connection.close()
+
+        server.seed_sample_if_empty()
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        body = json.dumps({"username": "zootech", "password": "boviid123"}).encode()
+        connection.request("POST", "/api/login", body=body, headers={"Content-Type": "application/json"})
+        login = connection.getresponse()
+        login.read()
+        cookie = login.getheader("Set-Cookie", "").split(";", 1)[0]
+        connection.request("GET", "/api/state", headers={"Cookie": cookie, "Accept-Encoding": "gzip"})
+        compressed = connection.getresponse()
+        self.assertEqual(compressed.getheader("Content-Encoding"), "gzip")
+        state = json.loads(gzip.decompress(compressed.read()).decode("utf-8"))
+        self.assertTrue(state["animals"])
         connection.close()
 
     def test_server_session_overrides_role_header_and_manager_is_read_only(self):

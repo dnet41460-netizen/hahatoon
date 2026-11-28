@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import gzip
 import mimetypes
 import re
 import uuid
@@ -108,14 +109,18 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", getattr(self, "_cache_control", "no-store"))
         super().end_headers()
 
     def do_GET(self):
         path = urlparse(self.path).path
-        if path == "/for-experts":
-            self.path = "/index.html"
-            return super().do_GET()
+        if path in ("/", "/index.html", "/for-experts"):
+            return self.send_index_html()
+        if path in ("/app.js", "/styles.css"):
+            asset_path = ROOT / path.lstrip("/")
+            version = hashlib.sha256(asset_path.read_bytes()).hexdigest()[:16] if asset_path.is_file() else ""
+            requested = parse_qs(urlparse(self.path).query).get("v", [""])[0]
+            self._cache_control = "public, max-age=31536000, immutable" if requested == version else "no-store"
         if path == "/api/import/template":
             body = template_xlsx()
             self.send_download(200, body, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "boviid-template.xlsx")
@@ -800,13 +805,32 @@ class Handler(SimpleHTTPRequestHandler):
 
     def send_json(self, status: int, payload: dict, cookie: str | None = None):
         encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        compressed = "gzip" in self.headers.get("Accept-Encoding", "").casefold() and len(encoded) >= 512
+        if compressed:
+            encoded = gzip.compress(encoded, compresslevel=6, mtime=0)
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(encoded)))
+        self.send_header("Vary", "Accept-Encoding")
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
         if cookie:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(encoded)
+
+    def send_index_html(self):
+        page = (ROOT / "index.html").read_text(encoding="utf-8")
+        for filename, placeholder in (("app.js", "__APP_HASH__"), ("styles.css", "__STYLES_HASH__")):
+            digest = hashlib.sha256((ROOT / filename).read_bytes()).hexdigest()[:16]
+            page = page.replace(placeholder, digest)
+        body = page.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self._cache_control = "no-store"
+        self.end_headers()
+        self.wfile.write(body)
 
 
 def safe_value(value):

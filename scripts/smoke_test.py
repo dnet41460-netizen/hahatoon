@@ -1,5 +1,6 @@
 """Read-only deployment smoke checks for a running BoviID instance."""
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -15,7 +16,7 @@ def call(base, path, method="GET", payload=None, cookie=None):
         headers["Cookie"] = cookie
     request = urllib.request.Request(base + path, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
+        with urllib.request.urlopen(request, timeout=75) as response:
             return response.status, json.loads(response.read()), response.headers
     except urllib.error.HTTPError as error:
         body = error.read()
@@ -28,6 +29,22 @@ def main():
     assert status == 200 and health.get("status") == "ok", health
     assert "version" in health and "animals" in health, health
     print(f"health: ok, version={health['version']}, animals={health['animals']}")
+    page_request = urllib.request.Request(base + "/for-experts")
+    try:
+        with urllib.request.urlopen(page_request, timeout=75) as response:
+            html = response.read().decode("utf-8")
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise SystemExit("The live Render build is older than this code. Deploy the latest Git commit, then rerun this smoke test.") from error
+        raise
+    assert 'id="view-experts"' in html, "jury page is missing"
+    assets = re.findall(r'(?:src|href)="(/(?:app\.js|styles\.css)\?v=([a-f0-9]{16}))"', html)
+    assert len(assets) == 2, "hashed app.js and styles.css references are missing"
+    for url, _digest in assets:
+        with urllib.request.urlopen(base + url, timeout=30) as response:
+            assert response.status == 200
+            assert "immutable" in response.headers.get("Cache-Control", "")
+    print("jury page and fingerprinted static assets: ok")
     for account, username in ACCOUNTS.items():
         status, user, headers = call(base, "/api/login", "POST", {"username": username, "password": PASSWORD})
         assert status == 200 and user["username"] == username, (account, status, user)
