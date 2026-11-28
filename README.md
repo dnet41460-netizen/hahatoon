@@ -73,3 +73,13 @@ Health endpoint `/health` возвращает версию сборки, дос
 
 
 Уточнение DIM: кривая удоя группирует контрольные дойки в сегменты при снижении DIM. Эта группировка не заменяет даты отёлов; таймлайн показывает их отдельно. Если DIM нет, график не строится. Связь с родителями открывается только при единственном точном совпадении имени, ИНЖ или инвентарного номера; неоднозначные связи не создаются автоматически.
+
+
+
+## Walkthrough and task queue
+
+The header offers a short ?Case? mode and a full mode. The selection is saved per demo profile in browser storage; it changes visibility only and does not change permissions or API data. ?Demo in 2 minutes? uses the loaded data. Its veterinarian step switches to the demo veterinarian and opens a vaccine form for the first animal; the user must explicitly save the event. Closing the tour returns to the profile that started it.
+
+A responsible specialist can manually close a verified queue item and add an optional note. The database stores the author and time, scoped to the import batch. A later workbook import therefore creates a fresh task queue. Closing a task does not remove source rows or change data-quality calculations. Managers can view the queue but cannot close items.
+
+The new-event form can filter animals by name, inventory number, or INJ before the user selects a card.

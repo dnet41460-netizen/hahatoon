@@ -18,6 +18,7 @@
       <button class="login-submit" type="submit">&#1042;&#1086;&#1081;&#1090;&#1080;</button>
       <div class="demo-logins"><b>&#1044;&#1077;&#1084;&#1086;-&#1076;&#1086;&#1089;&#1090;&#1091;&#1087;&#1099;</b><small>&#1047;&#1086;&#1086;&#1090;&#1077;&#1093;&#1085;&#1080;&#1082;: zootech / boviid123</small><small>&#1042;&#1077;&#1090;&#1074;&#1088;&#1072;&#1095;: vet / boviid123</small><small>&#1054;&#1087;&#1077;&#1088;&#1072;&#1090;&#1086;&#1088;: operator / boviid123</small><small>&#1056;&#1091;&#1082;&#1086;&#1074;&#1086;&#1076;&#1080;&#1090;&#1077;&#1083;&#1100;: manager / boviid123</small></div>
       <div class="quick-logins"><button type="button" data-login="zootech">&#1047;&#1086;&#1086;&#1090;&#1077;&#1093;&#1085;&#1080;&#1082;</button><button type="button" data-login="vet">&#1042;&#1077;&#1090;&#1074;&#1088;&#1072;&#1095;</button><button type="button" data-login="operator">&#1054;&#1087;&#1077;&#1088;&#1072;&#1090;&#1086;&#1088;</button><button type="button" data-login="manager">&#1056;&#1091;&#1082;&#1086;&#1074;&#1086;&#1076;&#1080;&#1090;&#1077;&#1083;&#1100;</button></div>
+      <button class="login-tour hidden" id="loginTourButton" type="button">&#1055;&#1088;&#1086;&#1081;&#1090;&#1080;&#32;&#1076;&#1077;&#1084;&#1086;&#32;&#1079;&#1072;&#32;&#50;&#32;&#1084;&#1080;&#1085;&#1091;&#1090;&#1099;</button>
     </form>
   </section>
   <div class="app-shell hidden">
@@ -33,19 +34,19 @@
       <nav class="nav-list" aria-label="Основная навигация">
         <button class="nav-item active" data-view="overview"><span class="nav-icon">◫</span>Обзор</button>
         <button class="nav-item" data-view="animals"><span class="nav-icon">♧</span>Животные <span class="nav-count" id="animalNavCount">8</span></button>
-        <button class="nav-item" data-view="tasks"><span class="nav-icon">☷</span>Задачи <span class="nav-dot"></span></button>
-        <button class="nav-item" data-view="analytics"><span class="nav-icon">⌁</span>Аналитика</button>
+        <button class="nav-item full-only" data-view="tasks"><span class="nav-icon">☷</span>Задачи <span class="nav-dot"></span></button>
+        <button class="nav-item full-only" data-view="analytics"><span class="nav-icon">⌁</span>Аналитика</button>
         <button class="nav-item" data-view="quality"><span class="nav-icon">⚠</span>Качество данных <span class="nav-count" id="qualityNavCount">—</span></button>
       </nav>
       <div class="nav-caption nav-caption-spaced">ДАННЫЕ</div>
       <nav class="nav-list" aria-label="Данные">
         <button class="nav-item" data-view="import"><span class="nav-icon">⇧</span>Импорт Excel</button>
-        <button class="nav-item" data-view="activity"><span class="nav-icon">◷</span>Журнал событий</button>
+        <button class="nav-item full-only" data-view="activity"><span class="nav-icon">◷</span>Журнал событий</button>
       </nav>
 
       <div class="sidebar-bottom">
         <div class="help-card"><span class="help-icon">✳</span><b>Всё о животном — в одном месте</b><p>Откройте карточку по инвентарному номеру и посмотрите полную историю.</p><button data-view="animals">Открыть реестр <span>↗</span></button></div>
-        <div class="user-card"><span class="user-avatar" id="userAvatar">&#1040;&#1050;</span><span><b id="userName">&#1040;&#1081;&#1075;&#1077;&#1088;&#1080;&#1084; &#1050;.</b><small id="userRoleLabel"></small></span><div class="profile-wrap"><button class="more-button" id="profileMenuButton" aria-label="&#1052;&#1077;&#1085;&#1102; &#1087;&#1088;&#1086;&#1092;&#1080;&#1083;&#1103;" aria-expanded="false">&#8942;</button><div id="profileMenu" class="profile-menu hidden"><button id="switchAccountButton" type="button">&#1057;&#1084;&#1077;&#1085;&#1080;&#1090;&#1100; &#1072;&#1082;&#1082;&#1072;&#1091;&#1085;&#1090;</button><button id="logoutButton" type="button">&#1042;&#1099;&#1081;&#1090;&#1080;</button></div></div></div>
+        <div class="user-card"><span class="user-avatar" id="userAvatar">&#1040;&#1050;</span><span><b id="userName">&#1040;&#1081;&#1075;&#1077;&#1088;&#1080;&#1084; &#1050;.</b><small id="userRoleLabel"></small></span><div class="profile-wrap"><button class="more-button" id="profileMenuButton" aria-label="&#1052;&#1077;&#1085;&#1102; &#1087;&#1088;&#1086;&#1092;&#1080;&#1083;&#1103;" aria-expanded="false">&#8942;</button><div id="profileMenu" class="profile-menu hidden"><button id="switchAccountButton" type="button">&#1057;&#1084;&#1077;&#1085;&#1080;&#1090;&#1100; &#1072;&#1082;&#1082;&#1072;&#1091;&#1085;&#1090;</button><button id="profileTourButton" class="hidden" type="button">&#1055;&#1088;&#1086;&#1081;&#1090;&#1080;&#32;&#1076;&#1077;&#1084;&#1086;&#32;&#1079;&#1072;&#32;&#50;&#32;&#1084;&#1080;&#1085;&#1091;&#1090;&#1099;</button><button id="logoutButton" type="button">&#1042;&#1099;&#1081;&#1090;&#1080;</button></div></div></div>
       </div>
     </aside>
 
@@ -54,7 +55,7 @@
         <button class="mobile-menu" id="mobileMenu" aria-label="Открыть меню">☰</button>
         <div class="breadcrumbs"><span>Комплекс СКО</span><i>/</i><b id="breadcrumbCurrent">Обзор</b></div>
         <div class="top-actions">
-          <span class="role-badge" id="topRoleLabel"></span>
+          <span class="role-badge" id="topRoleLabel"></span><button class="button button-light mode-toggle" id="modeToggle" type="button" aria-label="&#1057;&#1084;&#1077;&#1085;&#1080;&#1090;&#1100;&#32;&#1088;&#1077;&#1078;&#1080;&#1084;">&#1056;&#1077;&#1078;&#1080;&#1084;&#58;&#32;&#1055;&#1086;&#1083;&#1085;&#1072;&#1103;&#32;&#1074;&#1077;&#1088;&#1089;&#1080;&#1103;</button><button class="button button-light tour-start" id="tourStartButton" type="button">&#1044;&#1077;&#1084;&#1086;&#32;&#1079;&#1072;&#32;&#50;&#32;&#1084;&#1080;&#1085;&#1091;&#1090;&#1099;</button>
           <button class="icon-button" id="searchToggle" aria-label="Поиск">⌕</button>
           <button class="icon-button notice-button" id="noticeButton" aria-label="Уведомления">♧<i></i></button>
           <span class="top-avatar">АК</span>
@@ -135,6 +136,11 @@
   <div class="account-backdrop hidden" id="accountBackdrop" role="dialog" aria-modal="true" aria-labelledby="accountDialogTitle"><div class="account-dialog"><button class="modal-close" id="closeAccounts" aria-label="&#1047;&#1072;&#1082;&#1088;&#1099;&#1090;&#1100;">&#215;</button><h2 id="accountDialogTitle">&#1057;&#1084;&#1077;&#1085;&#1072; &#1076;&#1077;&#1084;&#1086;-&#1072;&#1082;&#1082;&#1072;&#1091;&#1085;&#1090;&#1072;</h2><p>&#1042;&#1099;&#1073;&#1077;&#1088;&#1080;&#1090;&#1077; &#1087;&#1088;&#1086;&#1092;&#1080;&#1083;&#1100; &#1076;&#1083;&#1103; &#1087;&#1088;&#1086;&#1089;&#1084;&#1086;&#1090;&#1088;&#1072; &#1088;&#1072;&#1073;&#1086;&#1095;&#1077;&#1075;&#1086; &#1084;&#1077;&#1089;&#1090;&#1072; &#1089;&#1086;&#1086;&#1090;&#1074;&#1077;&#1090;&#1089;&#1090;&#1074;&#1091;&#1102;&#1097;&#1077;&#1081; &#1088;&#1086;&#1083;&#1080;.</p><div id="accountList" class="account-list"></div></div></div>
 
   <div class="modal-backdrop hidden" id="modalBackdrop"><section class="modal" id="animalModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><button class="modal-close" id="modalClose" aria-label="Закрыть">×</button><div id="modalContent"></div></section></div>
+  <section class="tour-panel hidden" id="tourPanel" role="dialog" aria-modal="false" aria-labelledby="tourTitle">
+    <button type="button" class="tour-close" id="tourClose" aria-label="&#1047;&#1072;&#1082;&#1088;&#1099;&#1090;&#1100;&#32;&#1087;&#1086;&#1082;&#1072;&#1079;">&#215;</button>
+    <small id="tourProgress"></small><h2 id="tourTitle"></h2><p id="tourText"></p>
+    <div class="tour-actions"><button class="button button-light" id="tourPrevious" type="button">&#1053;&#1072;&#1079;&#1072;&#1076;</button><button class="button button-primary" id="tourNext" type="button">&#1044;&#1072;&#1083;&#1077;&#1077;</button></div>
+  </section>
   <div class="toast" id="toast" role="status"></div>
   <script src="app.js?v=20261128-server-login-1"></script>
 </body>
