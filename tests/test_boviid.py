@@ -276,6 +276,15 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(domain.parse_xlsx(body, "boviid-export.xlsx")["sheets"]), 9)
         connection.close()
 
+    def test_for_experts_route_serves_app_shell_and_jury_view(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        connection.request("GET", "/for-experts")
+        response = connection.getresponse()
+        body = response.read()
+        self.assertEqual(response.status, 200)
+        self.assertIn(b'id="view-experts"', body)
+        connection.close()
+
     def test_server_session_overrides_role_header_and_manager_is_read_only(self):
         unauthenticated, _ = self.call("GET", "/api/state", headers={"X-Demo-Role": "zootech"})
         self.assertEqual(unauthenticated, 401)

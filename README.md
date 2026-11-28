@@ -110,3 +110,32 @@ The calendar shows the next 30 days of reminders derived from animal passport hi
 A staff member can create a random-token, read-only verification URL from an animal passport. Only the SHA-256 token digest is stored, and creating a new link invalidates the previous one for that animal. The public page exposes INJ, breed, birth date, parents, status, vaccination dates and a SHA-256 fingerprint of that public snapshot; it excludes staff names and internal notes. Public endpoints are rate-limited by client IP. The QR PNG uses the `qrcode` dependency, and the printed passport includes it after link generation. Set `BOVIID_PUBLIC_URL` to the canonical HTTPS origin in deployments behind a proxy.
 
 Calendar entries scheduled for the next 30 days also appear as role-filtered, read-only tasks: ultrasound reminders go to the zootechnician and expected calving or dry-off reminders go to the operator. Their calculated status is visible, they link back to the animal passport, and they cannot be closed as if a real source record had been entered.
+
+## Карта для жюри
+
+Публичный прототип: https://boviid.onrender.com. Полная карта доступна по адресу `/for-experts` и через ссылку «Для жюри» в шапке.
+
+| Критерий | Что проверить | Где |
+|---|---|---|
+| Попадание в проблему | Паспорт животного, качество исходных данных, обзор стада | Обзор, «Качество данных», паспорт |
+| Работоспособность | Быстрый вход четырьмя ролями, тур, серверные права | Вход, «Демо за 2 минуты», профиль |
+| Техническое качество | Импорт девяти листов, модель данных, тесты и CI | Импорт, GitHub Actions, `db_models.py`, `migrations/` |
+| Готовность к пилоту | Шаблон, мастер, пробный прогон, применение и откат; Docker/Render | Импорт Excel, `compose.yaml`, Render |
+| Удобство | Диалог закрытия задачи и мобильная вёрстка | Задачи, узкое окно браузера |
+
+## Шаблон, мастер импорта и экспорт
+
+В разделе импорта скачивается шаблон с девятью листами и инструкцией. Мастер предлагает сопоставление колонок, ручную правку, сохранение профиля, предпросмотр и пробный прогон до записи. Применённый пакет можно откатить. Экспорт базы скачивает XLSX; в события добавляется ИНЖ, чтобы различать животных при повторном использовании номера на ошейнике.
+
+## Воспроизводство и лактация
+
+Показатели рассчитываются по осеменениям, УЗИ, отёлам и контрольным дойкам. В паспорте показываются фактические точки и расчётная модель Вуда, если есть не менее четырёх измерений. Пороги сигналов хранятся в `data/rules.json`. При нехватке данных показатель не подменяется выдуманным значением.
+
+## Проверки и запуск
+
+```powershell
+python -m unittest discover -s tests -q
+python scripts/smoke_test.py https://boviid.onrender.com
+```
+
+Локально: `python -m pip install -r requirements.txt`, затем `python server.py`. В контейнере: `docker compose up --build`

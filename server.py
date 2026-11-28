@@ -113,6 +113,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == "/for-experts":
+            self.path = "/index.html"
+            return super().do_GET()
         if path == "/api/import/template":
             body = template_xlsx()
             self.send_download(200, body, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "boviid-template.xlsx")
@@ -412,7 +415,9 @@ class Handler(SimpleHTTPRequestHandler):
             mapping_part = next((part for part in message.iter_parts() if part.get_param("name", header="content-disposition") == "mapping"), None)
             mapping = json.loads((mapping_part.get_payload(decode=True) or b"{}").decode("utf-8")) if mapping_part else None
             result = analyze_book(apply_mapping(parsed, mapping))
-            digest = hashlib.sha256(payload + json.dumps(mapping or {}, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+            canonical_import = json.dumps({"data": result, "mapping": mapping or {}}, ensure_ascii=False,
+                                          sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+            digest = hashlib.sha256(canonical_import).hexdigest()
             if STORE.save_import(result, digest):
                 STORE.clear_links()
             self.send_json(200, client_state(merge_persisted_state(result)))
