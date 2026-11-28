@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from domain import analyze_book, canonical_inj, normalize_date, parse_csv, parse_xlsx
-from import_tools import analyze_preview, apply_mapping, template_xlsx
+from import_tools import analyze_preview, apply_mapping, export_xlsx, template_xlsx
 from demo_data import demo_result
 from storage import Store
 from reproduction import fit_wood_curve, lactation_deviation, reproduction_analytics, split_lactations
@@ -116,6 +116,14 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/import/template":
             body = template_xlsx()
             self.send_download(200, body, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "boviid-template.xlsx")
+            return
+        if path == "/api/export.xlsx":
+            if not self.current_user():
+                self.send_json(401, {"error": "Войдите в систему"})
+                return
+            snapshot = STORE.get_import() or {}
+            body = export_xlsx(snapshot, current_animals(), STORE.records())
+            self.send_download(200, body, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "boviid-export.xlsx")
             return
         public_match = re.fullmatch(r"/verify/([A-Za-z0-9_-]{43})(/qr)?", path)
         if public_match:

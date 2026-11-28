@@ -101,6 +101,10 @@ IMPORT_SCHEMA: dict[str, dict[str, tuple[str, ...]]] = {
     },
 }
 
+# The animal tag disambiguates reused collar numbers during export/import.
+for _event_sheet in ("Осеменения", "Отёлы", "Контрольные дойки", "Ветжурнал", "Ветмероприятия", "Перемещения", "Выбытие"):
+    IMPORT_SCHEMA[_event_sheet].setdefault("ИНЖ", ("Animal tag", "Tag"))
+
 SHEET_ALIASES = {
     "Реестр": ("реестр животных", "животные", "коровы", "стадо", "registry", "animals", "herd"),
     "Осеменения": ("осеменение", "осеменения", "случки", "insemination", "inseminations", "breeding"),
@@ -261,7 +265,7 @@ TEMPLATE_EXAMPLES = {
 def template_xlsx() -> bytes:
     sheet_headers = {
         "Реестр": ["Инв. №", "ИНЖ", "Кличка", "Пол", "Порода", "Дата рождения", "Мать", "Отец", "Происхождение", "Номер страны происхождения", "Дата поступления", "Группа", "Статус", "Примечание"],
-        "Осеменения": ["Дата", "Инв. №", "Бык", "Семя с заданным полом", "Техник", "Как выявили готовность", "Дата УЗИ", "Результат УЗИ"],
+        "Осеменения": ["Дата", "Инв. №", "ИНЖ", "Бык", "Семя с заданным полом", "Техник", "Как выявили готовность", "Дата УЗИ", "Результат УЗИ"],
         "Отёлы": list(IMPORT_SCHEMA["Отёлы"]),
         "Контрольные дойки": list(IMPORT_SCHEMA["Контрольные дойки"]),
         "Ветжурнал": list(IMPORT_SCHEMA["Ветжурнал"]),
@@ -295,6 +299,79 @@ def template_xlsx() -> bytes:
     ])
     sheet_data = {name: [headers, TEMPLATE_EXAMPLES[name]] for name, headers in sheet_headers.items()}
     sheet_data["Инструкция"] = instruction_rows
+    return _serialize_xlsx(sheet_data)
+
+
+def export_xlsx(snapshot: dict, animals: list[dict], records: dict[str, list[dict]]) -> bytes:
+    """Build a workbook from imported source rows plus app-entered changes."""
+    sheet_data = {}
+    imported_sheets = snapshot.get("sheets", {}) if isinstance(snapshot, dict) else {}
+    for name in EXPECTED_SHEETS:
+        source = imported_sheets.get(name) or {}
+        headers = list(source.get("headers") or IMPORT_SCHEMA.get(name, {}).keys())
+        rows = [dict(row) for row in source.get("rows", [])]
+        sheet_data[name] = [headers] + [[row.get(header, "") for header in headers] for row in rows]
+
+    event_sheets = {"Осеменения", "Отёлы", "Контрольные дойки", "Ветжурнал", "Ветмероприятия", "Перемещения", "Выбытие"}
+    animal_by_uid = {animal.get("uid"): animal for animal in animals}
+    source_tags = {}
+    for animal in snapshot.get("animals", []):
+        tag = animal.get("injOriginal") or animal.get("inj", "")
+        for event in animal.get("history", []):
+            sheet, row_number = event.get("sourceSheet"), event.get("sourceRow", event.get("row"))
+            if sheet and row_number is not None and tag:
+                source_tags[(sheet, str(row_number))] = tag
+    for sheet in event_sheets:
+        rows = imported_sheets.get(sheet, {}).get("rows", [])
+        headers = sheet_data[sheet][0]
+        if "ИНЖ" not in headers:
+            headers.append("ИНЖ")
+        for row in rows:
+            row_number = row.get("_row")
+            row["ИНЖ"] = source_tags.get((sheet, str(row_number)), "")
+        sheet_data[sheet] = [headers] + [[row.get(header, "") for header in headers] for row in rows]
+
+    registry = sheet_data["Реестр"]
+    registry_headers = registry[0]
+    imported_uids = {item.get("uid") for item in snapshot.get("animals", [])}
+    for animal in animals:
+        if animal.get("uid") not in imported_uids:
+            values = {"Инв. №": animal.get("id"), "ИНЖ": animal.get("injOriginal") or animal.get("inj"),
+                      "Кличка": animal.get("name"), "Пол": animal.get("sex"), "Порода": animal.get("breed"),
+                      "Дата рождения": animal.get("birth"), "Группа": animal.get("group"), "Статус": animal.get("status")}
+            registry.append([values.get(header, "") for header in registry_headers])
+
+    mappings = {
+        "insemination": ("Осеменения", {"Дата": "date", "Инв. №": "inventory", "ИНЖ": "inj", "Бык": "bull", "Семя с заданным полом": "sexedSemen", "Техник": "technician", "Как выявили готовность": "heatDetection", "Дата УЗИ": "ultrasoundDate", "Результат УЗИ": "ultrasoundResult"}),
+        "calving": ("Отёлы", {"Дата отёла": "date", "Инв. № коровы": "inventory", "ИНЖ": "inj", "№ лактации": "lactation", "Ход отёла": "calvingCourse", "Пол телёнка": "calfSex", "Вес телёнка, кг": "calfWeight", "Инв. № телёнка": "calfId", "Примечание": "note"}),
+        "milk": ("Контрольные дойки", {"Animal ID": "inventory", "Test date": "date", "Milk (kg)": "milk", "Fat (%)": "fat", "Protein (%)": "protein", "SCC (x1000/ml)": "scc", "DIM": "dim", "ИНЖ": "inj"}),
+        "vet": ("Ветжурнал", {"Дата": "date", "Животное": "inventory", "ИНЖ": "inj", "Диагноз": "diagnosis", "Препарат": "medicine", "Доза": "dose", "Курс, дней": "courseDays", "Ожидание по молоку, дней": "milkWaitDays"}),
+        "vaccine": ("Ветмероприятия", {"Дата": "date", "ИНЖ": "inj", "Мероприятие": "activity", "Препарат / метод": "method", "Серия": "batch", "Результат": "result"}),
+        "movement": ("Перемещения", {"Дата": "date", "Инв. №": "inventory", "ИНЖ": "inj", "Откуда": "from", "Куда": "to", "Основание": "reason"}),
+        "exit": ("Выбытие", {"Дата": "date", "Инв. №": "inventory", "ИНЖ": "inj", "Вид выбытия": "exitType", "Причина": "reason", "Живой вес, кг": "weight", "Акт №": "act"}),
+    }
+    for uid, items in records.items():
+        animal = animal_by_uid.get(uid, {})
+        for item in items:
+            target = mappings.get(item.get("type"))
+            if not target:
+                continue
+            sheet, fields = target
+            headers = sheet_data[sheet][0]
+            values = {header: item.get(key, "") for header, key in fields.items()}
+            for header in ("Инв. №", "Инв. № коровы", "Animal ID"):
+                if header in headers and not values.get(header):
+                    values[header] = animal.get("id", "")
+            for header in ("ИНЖ",):
+                if header in headers and not values.get(header):
+                    values[header] = animal.get("injOriginal") or animal.get("inj", "")
+            if "Животное" in headers and not values.get("Животное"):
+                values["Животное"] = animal.get("id") or animal.get("name", "")
+            sheet_data[sheet].append([values.get(header, "") for header in headers])
+    return _serialize_xlsx(sheet_data)
+
+
+def _serialize_xlsx(sheet_data: dict[str, list[list]]) -> bytes:
     names = list(sheet_data)
     workbook_sheets = "".join(f'<sheet name="{escape(name)}" sheetId="{i}" r:id="rId{i}"/>' for i, name in enumerate(names, 1))
     content_types = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',

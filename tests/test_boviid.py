@@ -81,6 +81,20 @@ class ReproductionTests(unittest.TestCase):
         self.assertEqual([len(group) for group in groups], [2, 2])
 
 
+class ExportTests(unittest.TestCase):
+    def test_export_round_trip_preserves_animals_and_source_events(self):
+        original = demo_result()
+        original_animals = {animal["uid"]: len(animal.get("history", [])) for animal in original["animals"]}
+        extra = {original["animals"][0]["uid"]: [{"type": "insemination", "date": "2026-10-01",
+                "bull": "B-TEST", "ultrasoundDate": "2026-10-20", "ultrasoundResult": "not pregnant"}]}
+        workbook = import_tools.export_xlsx(original, original["animals"], extra)
+        parsed = domain.analyze_book(domain.parse_xlsx(workbook, "round-trip.xlsx"))
+        exported_animals = {animal["uid"]: len(animal.get("history", [])) for animal in parsed["animals"]}
+        original_animals[next(iter(extra))] += 1
+        self.assertEqual(exported_animals, original_animals)
+        self.assertEqual(set(parsed["diagnostics"]["sheets"]), set(domain.EXPECTED_SHEETS))
+
+
 def minimal_xlsx():
     """Create a tiny standards-shaped XLSX registry without third-party packages."""
     headers = ["Инв. №", "ИНЖ", "Кличка", "Порода", "Дата рождения", "Группа", "Статус"]
@@ -243,6 +257,24 @@ class ApiTests(unittest.TestCase):
         status = response.status
         connection.close()
         return status, data
+
+    def test_export_xlsx_requires_login_and_returns_download(self):
+        status, _ = self.call("GET", "/api/export.xlsx")
+        self.assertEqual(status, 401)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        body = json.dumps({"username": "manager", "password": "boviid123"}).encode()
+        connection.request("POST", "/api/login", body=body, headers={"Content-Type": "application/json"})
+        login = connection.getresponse()
+        login.read()
+        cookie = login.getheader("Set-Cookie", "").split(";", 1)[0]
+        connection.request("GET", "/api/export.xlsx", headers={"Cookie": cookie})
+        response = connection.getresponse()
+        body = response.read()
+        self.assertEqual(response.status, 200)
+        self.assertIn("spreadsheetml", response.getheader("Content-Type", ""))
+        self.assertIn("boviid-export.xlsx", response.getheader("Content-Disposition", ""))
+        self.assertEqual(len(domain.parse_xlsx(body, "boviid-export.xlsx")["sheets"]), 9)
+        connection.close()
 
     def test_server_session_overrides_role_header_and_manager_is_read_only(self):
         unauthenticated, _ = self.call("GET", "/api/state", headers={"X-Demo-Role": "zootech"})

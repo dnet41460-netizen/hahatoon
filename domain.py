@@ -326,6 +326,11 @@ def analyze_book(book: dict) -> dict:
         raw = re.sub(r"\.0$", "", raw)
         return index_by_inv.get(key_text(raw), [])
 
+    def resolve_event_animal(row: dict, inventory: Any) -> list[dict]:
+        inj, _status = canonical_inj(_col(row, ["\u0418\u041d\u0416", "Tag"]))
+        tagged = index_by_inj.get(inj, []) if inj else []
+        return tagged if len(tagged) == 1 else resolve_inventory(inventory)
+
     def add_history(animal: dict, event: dict, sheet: str, raw_row: dict):
         event["sourceSheet"] = raw_row.get("_sourceSheet") or sheet
         event["sourceRow"] = event.get("row", raw_row.get("_row"))
@@ -340,7 +345,7 @@ def analyze_book(book: dict) -> dict:
     milk_by_animal: dict[str, list[dict]] = defaultdict(list)
     for row in milk_rows:
         inv = _col(row, ["Animal ID", "Инв. №", "Inventory ID"])
-        candidates = resolve_inventory(inv)
+        candidates = resolve_event_animal(row, inv)
         milk_raw = _col(row, ["Milk (kg)", "Удой за сутки", "Удой", "Milk"])
         try:
             amount = float(str(milk_raw).replace(",", ".")) if text(milk_raw) else None
@@ -384,7 +389,7 @@ def analyze_book(book: dict) -> dict:
     semen_gaps = []
     for row in semen:
         inv = _col(row, ["Инв. №", "Animal ID"])
-        candidates = resolve_inventory(inv)
+        candidates = resolve_event_animal(row, inv)
         date = normalize_date(_col(row, ["Дата", "Дата осеменения"]))
         ultrasound_date = normalize_date(_col(row, ["Дата УЗИ", "УЗИ дата"]))
         result = text(_col(row, ["Результат УЗИ", "УЗИ результат"]))
@@ -402,7 +407,7 @@ def analyze_book(book: dict) -> dict:
     calvings = sheets["Отёлы"]["rows"]
     for row in calvings:
         cow_id = _col(row, ["Инв. № коровы", "Коровы", "Animal ID"])
-        candidates = resolve_inventory(cow_id)
+        candidates = resolve_event_animal(row, cow_id)
         date = normalize_date(_col(row, ["Дата отёла", "Отёл", "Date"]))
         calf_id = text(_col(row, ["Инв. № телёнка", "Номер телёнка", "Calf ID"]))
         calf_sex_raw = text(_col(row, ["Пол телёнка", "Пол", "Sex"]))
@@ -423,7 +428,7 @@ def analyze_book(book: dict) -> dict:
     for row in sheets["Ветжурнал"]["rows"]:
         raw_subject = text(_col(row, ["Животное", "Инв. №", "Animal"]))
         leading_id = re.match(r"^\s*(\d{3,})", raw_subject)
-        candidates = resolve_inventory(leading_id.group(1)) if leading_id else []
+        candidates = resolve_event_animal(row, leading_id.group(1)) if leading_id else []
         if not candidates and not leading_id and raw_subject:
             candidates = index_by_name.get(key_text(raw_subject), [])
         date = normalize_date(_col(row, ["Дата", "Date"]))
@@ -449,7 +454,7 @@ def analyze_book(book: dict) -> dict:
     movement_gaps = []
     for row in sheets["Перемещения"]["rows"]:
         inv = _col(row, ["Инв. №", "Animal ID"])
-        candidates = resolve_inventory(inv)
+        candidates = resolve_event_animal(row, inv)
         date = normalize_date(_col(row, ["Дата", "Date"]))
         event = {"type": "movement", "date": date["value"] or text(_col(row, ["Дата"])), "from": text(_col(row, ["Откуда", "Из группы"])), "to": text(_col(row, ["Куда", "В группу"])), "reason": text(_col(row, ["Основание", "Причина"])), "row": row.get("_row")}
         if len(candidates) == 1:
@@ -463,7 +468,7 @@ def analyze_book(book: dict) -> dict:
         inj, inj_status = canonical_inj(_col(row, ["ИНЖ", "Tag"]))
         candidates = index_by_inj.get(inj, []) if inj else []
         if not candidates:
-            candidates = resolve_inventory(inv)
+            candidates = resolve_event_animal(row, inv)
         date = normalize_date(_col(row, ["Дата", "Дата выбытия", "Date"]))
         event = {"type": "exit", "date": date["value"] or text(_col(row, ["Дата"])), "exitType": text(_col(row, ["Вид выбытия", "Тип выбытия"])), "reason": text(_col(row, ["Причина"])), "weight": _number(_col(row, ["Живой вес, кг", "Вес"])), "act": text(_col(row, ["Акт №", "Номер акта"])), "row": row.get("_row")}
         if len(candidates) == 1:
