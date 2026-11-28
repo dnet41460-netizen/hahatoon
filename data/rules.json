@@ -4,5 +4,8 @@
   "ultrasoundWindowStartDays": 30,
   "ultrasoundWindowEndDays": 35,
   "expectedCalvingDays": 280,
-  "dryOffDaysBeforeCalving": 60
+  "dryOffDaysBeforeCalving": 60,
+  "servicePeriodAlertDays": 90,
+  "lactationDeviationPercent": 20,
+  "lactationDeviationLastRecords": 2
 }

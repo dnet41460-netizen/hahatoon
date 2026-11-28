@@ -383,6 +383,14 @@ class Store:
             rows = db.scalars(select(AnimalEvent).where(AnimalEvent.animal_uid == uid).order_by(AnimalEvent.event_date, AnimalEvent.id)).all()
             return [row.payload for row in rows]
 
+    def all_animal_histories(self) -> dict[str, list[dict]]:
+        with self.Session() as db:
+            rows = db.scalars(select(AnimalEvent).order_by(AnimalEvent.animal_uid, AnimalEvent.event_date, AnimalEvent.id)).all()
+            histories: dict[str, list[dict]] = {}
+            for row in rows:
+                histories.setdefault(row.animal_uid, []).append(row.payload)
+            return histories
+
     def replace_public_passport_link(self, uid: str, token_hash: str) -> None:
         with self.Session.begin() as db:
             db.query(PublicPassportLink).filter_by(animal_uid=uid).delete(synchronize_session=False)

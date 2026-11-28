@@ -19,6 +19,7 @@ import storage
 from demo_data import demo_result
 from storage import Store
 from db_models import AnimalEntity, AuditEntry
+from reproduction import fit_wood_curve, lactation_deviation, reproduction_analytics, split_lactations
 
 ROLE_USERS = {server.ROLE_KEYS[key]: key for key in ("zootech", "vet", "operator", "manager")}
 
@@ -43,6 +44,41 @@ class StorageUrlTests(unittest.TestCase):
                     self.assertIn("demo_users", store.engine.dialect.get_table_names(connection))
             finally:
                 store.close()
+
+
+class ReproductionTests(unittest.TestCase):
+    def test_reproduction_metrics_are_derived_from_calvings_and_ultrasound(self):
+        animal = {"uid": "cow-1", "name": "Cow", "id": "1", "history": [
+            {"type": "calving", "date": "2022-10-01"},
+            {"type": "insemination", "date": "2022-10-31", "ultrasoundDate": "2022-11-20", "ultrasoundResult": "not pregnant"},
+            {"type": "insemination", "date": "2022-11-30", "ultrasoundDate": "2022-12-20", "ultrasoundResult": "стельная"},
+            {"type": "calving", "date": "2023-08-01"},
+        ]}
+        result = reproduction_analytics([animal], date(2024, 1, 1), None, 90)
+        self.assertEqual(result["daysToFirstService"], 30)
+        self.assertEqual(result["servicePeriodDays"], 60)
+        self.assertEqual(result["inseminationIndex"], 2)
+        self.assertEqual(result["intercalvingDays"], 304)
+        self.assertEqual(result["pregnancyRate"], 100)
+        self.assertEqual(result["alerts"][0]["uid"], "cow-1")
+
+    def test_wood_curve_fits_synthetic_data_and_skips_small_samples(self):
+        math = __import__("math")
+        records = [{"dim": day, "milk": 32 * day ** 0.22 * math.exp(-0.003 * day)} for day in (10, 30, 50, 70, 100, 130)]
+        result = fit_wood_curve(records)
+        self.assertIsNotNone(result)
+        self.assertGreater(result["rSquared"], 0.98)
+        self.assertEqual(result["forecastDays"], 305)
+        self.assertEqual(result["curve"][-1]["dim"], 305)
+        self.assertIsNone(fit_wood_curve(records[:3]))
+        low_recent = records + [{"dim": 160, "milk": 5}, {"dim": 190, "milk": 4}]
+        low_fit = fit_wood_curve(low_recent)
+        self.assertIsNotNone(lactation_deviation(low_recent, low_fit, 2, 20))
+
+    def test_milk_records_split_into_lactations_when_dim_resets(self):
+        groups = split_lactations([{"date": "2023-01-01", "dim": 30, "milk": 20}, {"date": "2023-02-01", "dim": 60, "milk": 22},
+                                   {"date": "2023-03-01", "dim": 5, "milk": 25}, {"date": "2023-04-01", "dim": 35, "milk": 24}])
+        self.assertEqual([len(group) for group in groups], [2, 2])
 
 
 def minimal_xlsx():
@@ -344,6 +380,19 @@ class ApiTests(unittest.TestCase):
         second={**first,"fileName":"second.xlsx"};server.STORE.save_import(second,"batch-two")
         self.assertTrue(server.STORE.rollback_import())
         self.assertEqual(server.STORE.import_report()["fileName"],first["fileName"])
+
+    def test_reproduction_endpoint_exposes_data_derived_metrics_and_lactation_fit(self):
+        server.seed_sample_if_empty()
+        status, _ = self.call("GET", "/api/state", role=server.ROLE_KEYS["zootech"])
+        self.assertEqual(status, 200)
+        status, result = self.call("GET", "/api/analytics/reproduction?days=365", role=server.ROLE_KEYS["zootech"])
+        self.assertEqual(status, 200)
+        self.assertIn("intercalvingDays", result)
+        self.assertIn("lactationAlerts", result)
+        animal = next(item for item in server.STORE.get_import()["animals"] if len(item.get("milkRecords", [])) >= 4)
+        status, history = self.call("GET", f"/api/animals/{quote(animal['uid'], safe='')}/history", role=server.ROLE_KEYS["zootech"])
+        self.assertEqual(status, 200)
+        self.assertTrue(any(item["model"] and item["model"]["forecastDays"] == 305 for item in history["lactations"]))
 
     def test_state_keeps_timeline_lazy_and_loads_it_by_animal(self):
         status, data = self.call("GET", "/api/demo", role=server.ROLE_KEYS["zootech"])

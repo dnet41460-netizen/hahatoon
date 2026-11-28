@@ -18,12 +18,13 @@ from datetime import date as calendar_date
 from datetime import timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from domain import analyze_book, canonical_inj, normalize_date, parse_csv, parse_xlsx
 from import_tools import analyze_preview, apply_mapping, template_xlsx
 from demo_data import demo_result
 from storage import Store
+from reproduction import fit_wood_curve, lactation_deviation, reproduction_analytics, split_lactations
 
 ROOT = Path(__file__).resolve().parent
 STORE = Store()
@@ -139,6 +140,34 @@ class Handler(SimpleHTTPRequestHandler):
             profiles = [{"username": user["username"], "displayName": user["display_name"], "role": user["role"]}
                         for user in DEMO_ACCOUNTS] if DEMO_MODE else []
             self.send_json(200, {"demoMode": DEMO_MODE, "environment": ENVIRONMENT, "demoAccounts": profiles})
+        elif path == "/api/analytics/reproduction":
+            if not self.current_user():
+                self.send_json(401, {"error": "Войдите в систему"})
+                return
+            query = parse_qs(urlparse(self.path).query)
+            try:
+                days = int(query.get("days", ["365"])[0])
+                days = None if days <= 0 else min(days, 3650)
+            except (TypeError, ValueError):
+                days = 365
+            try:
+                rules = json.loads((ROOT / "data" / "rules.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                rules = {}
+            histories = STORE.all_animal_histories()
+            animals = [{**animal, "history": histories.get(animal.get("uid"), animal.get("history", []))} for animal in current_animals()]
+            result = reproduction_analytics(animals, calendar_date.today(), days, int(rules.get("servicePeriodAlertDays", 90)))
+            milk_alerts = []
+            for animal in animals:
+                groups = split_lactations(animal.get("milkRecords", []))
+                if not groups:
+                    continue
+                fit = fit_wood_curve(groups[-1])
+                deviation = lactation_deviation(groups[-1], fit, int(rules.get("lactationDeviationLastRecords", 2)), float(rules.get("lactationDeviationPercent", 20))) if fit else None
+                if deviation:
+                    milk_alerts.append({"uid": animal.get("uid"), "name": animal.get("name") or animal.get("id") or "", "inventory": animal.get("id") or "", **deviation})
+            result["lactationAlerts"] = milk_alerts
+            self.send_json(200, result)
         elif path == "/api/me":
             user = self.current_user()
             if not user:
@@ -175,7 +204,17 @@ class Handler(SimpleHTTPRequestHandler):
             if not animal:
                 self.send_json(404, {"error": "\u0416\u0438\u0432\u043e\u0442\u043d\u043e\u0435 \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u043e"})
                 return
-            self.send_json(200, {"uid": uid, "history": animal.get("history", []), "milkRecords": animal.get("milkRecords", [])})
+            rules = json.loads((ROOT / "data" / "rules.json").read_text(encoding="utf-8"))
+            groups = split_lactations(animal.get("milkRecords", []))
+            lactations = []
+            for index, records in enumerate(groups, 1):
+                fit = fit_wood_curve(records)
+                deviation = lactation_deviation(records, fit, int(rules.get("lactationDeviationLastRecords", 2)), float(rules.get("lactationDeviationPercent", 20))) if fit else None
+                lactations.append({"number": index, "model": fit, "deviation": deviation})
+            fit = lactations[-1]["model"] if lactations else None
+            deviation = lactations[-1]["deviation"] if lactations else None
+            self.send_json(200, {"uid": uid, "history": animal.get("history", []), "milkRecords": animal.get("milkRecords", []),
+                                 "lactation": fit, "lactations": lactations, "lactationDeviation": deviation})
         elif path.startswith("/api/"):
             self.send_json(404, {"error": "Маршрут API не найден"})
         else:
