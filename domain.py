@@ -9,6 +9,7 @@ import unicodedata
 import zipfile
 from collections import Counter, OrderedDict, defaultdict
 from functools import lru_cache
+from threading import Lock
 from typing import Any
 
 import xml.etree.ElementTree as ET
@@ -121,19 +122,21 @@ def canonical_value(kind: str, value: Any) -> tuple[str, bool]:
 
 _COL_INDEX_CACHE: OrderedDict[int, tuple[dict, dict[str, Any]]] = OrderedDict()
 _COL_INDEX_CACHE_LIMIT = 8192
+_COL_INDEX_CACHE_LOCK = Lock()
 
 
 def _col(row: dict, aliases: tuple[str, ...] | list[str]) -> Any:
     identity = id(row)
-    cached = _COL_INDEX_CACHE.get(identity)
-    if cached is not None and cached[0] is row:
-        index = cached[1]
-        _COL_INDEX_CACHE.move_to_end(identity)
-    else:
-        index = {key_text(k): v for k, v in row.items()}
-        _COL_INDEX_CACHE[identity] = (row, index)
-        if len(_COL_INDEX_CACHE) > _COL_INDEX_CACHE_LIMIT:
-            _COL_INDEX_CACHE.popitem(last=False)
+    with _COL_INDEX_CACHE_LOCK:
+        cached = _COL_INDEX_CACHE.get(identity)
+        if cached is not None and cached[0] is row:
+            index = cached[1]
+            _COL_INDEX_CACHE.move_to_end(identity)
+        else:
+            index = {key_text(k): v for k, v in row.items()}
+            _COL_INDEX_CACHE[identity] = (row, index)
+            if len(_COL_INDEX_CACHE) > _COL_INDEX_CACHE_LIMIT:
+                _COL_INDEX_CACHE.popitem(last=False)
     for alias in aliases:
         val = index.get(key_text(alias))
         if val not in (None, ""):
