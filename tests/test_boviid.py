@@ -117,6 +117,15 @@ def minimal_xlsx():
 
 
 class DomainTests(unittest.TestCase):
+    def test_mapping_preview_skips_full_workbook_analysis(self):
+        book = {"fileName": "custom.xlsx", "sheets": {"Реестр": {
+            "headers": ["Инв. №", "Кличка"], "rows": [{"_row": 2, "Инв. №": "T1", "Кличка": "Корова"}]}}}
+        with patch("import_tools.analyze_book", side_effect=AssertionError("full analysis should wait for dry run")):
+            preview = import_tools.mapping_preview(book)
+        self.assertEqual(preview["mapping"]["Реестр"]["sheet"], "Реестр")
+        self.assertEqual(preview["mappingSuggestions"][0]["preview"][0]["Инв. №"], "T1")
+        self.assertNotIn("animalsToCreate", preview)
+
     def test_column_mapping_recognizes_custom_headers_and_template_has_ten_sheets(self):
         book = {"fileName": "custom.xlsx", "sheets": {"Herd": {"headers": ["Inventory ID", "Name", "Breed", "Group"],
                  "rows": [{"_row": 2, "Inventory ID": "T1", "Name": "Cow", "Breed": "Holstein", "Group": "Lactating"}]}}}

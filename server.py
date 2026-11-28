@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from domain import analyze_book, canonical_inj, normalize_date, parse_csv, parse_xlsx
-from import_tools import analyze_preview, apply_mapping, export_xlsx, template_xlsx
+from import_tools import analyze_preview, apply_mapping, export_xlsx, mapping_preview, template_xlsx
 from demo_data import demo_result
 from storage import Store
 from reproduction import fit_wood_curve, lactation_deviation, reproduction_analytics, split_lactations
@@ -453,7 +453,9 @@ class Handler(SimpleHTTPRequestHandler):
             parsed = parse_xlsx(payload, filename) if Path(filename).suffix.lower() == ".xlsx" else parse_csv(payload, filename)
             mapping_part = next((part for part in message.iter_parts() if part.get_param("name", header="content-disposition") == "mapping"), None)
             mapping = json.loads((mapping_part.get_payload(decode=True) or b"{}").decode("utf-8")) if mapping_part else None
-            self.send_json(200, analyze_preview(parsed, mapping))
+            mode_part = next((part for part in message.iter_parts() if part.get_param("name", header="content-disposition") == "mode"), None)
+            mapping_only = mode_part and (mode_part.get_payload(decode=True) or b"").decode("utf-8") == "mapping"
+            self.send_json(200, mapping_preview(parsed) if mapping_only else analyze_preview(parsed, mapping))
         except (ValueError, KeyError, OSError) as exc:
             self.send_json(422, {"error": str(exc) or "Не удалось разобрать файл"})
 

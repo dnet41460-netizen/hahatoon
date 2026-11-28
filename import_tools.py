@@ -227,6 +227,16 @@ def analyze_preview(book: dict, mapping: Mapping | None = None) -> dict:
             "reviewCount": result["normalizationReport"]["reviewRows"]}
 
 
+def mapping_preview(book: dict) -> dict:
+    """Return workbook structure and suggested mappings without analyzing all rows."""
+    suggestions = suggest_mapping(book)
+    registry_sheet = suggestions["mapping"].get("Реестр", {}).get("sheet", "")
+    preview_rows = book.get("sheets", {}).get(registry_sheet, {}).get("rows", [])[:20]
+    return {"fileName": book.get("fileName", ""), "mapping": suggestions["mapping"],
+            "mappingSuggestions": suggestions["sheets"], "sourceSheets": suggestions["sourceSheets"],
+            "previewRows": preview_rows}
+
+
 def _column_name(index: int) -> str:
     value = ""
     while index:
