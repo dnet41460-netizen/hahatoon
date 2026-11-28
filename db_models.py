@@ -131,6 +131,21 @@ class LinkResolution(Base):
     __table_args__ = (UniqueConstraint("source_sheet", "source_row", name="uq_manual_link"),)
 
 
+class TaskResolution(Base):
+    __tablename__ = "task_resolutions"
+    __table_args__ = (UniqueConstraint("task_key", name="uq_task_resolution_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_key: Mapped[str] = mapped_column(String(500), index=True)
+    batch_id: Mapped[str] = mapped_column(String(80), index=True)
+    task_type: Mapped[str] = mapped_column(String(40))
+    source_sheet: Mapped[str] = mapped_column(String(120))
+    source_row: Mapped[int] = mapped_column(Integer)
+    note: Mapped[str] = mapped_column(String(500), default="")
+    role: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
 class DemoUser(Base):
     __tablename__ = "demo_users"
 

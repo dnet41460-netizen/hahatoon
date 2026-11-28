@@ -170,6 +170,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.handle_create_event()
         elif path == "/api/links":
             self.handle_link_record()
+        elif path == "/api/task-resolutions":
+            self.handle_task_resolution()
         elif path == "/api/exit-check":
             self.handle_exit_check()
         else:
@@ -450,6 +452,48 @@ class Handler(SimpleHTTPRequestHandler):
             STORE.revoke_session(session_hash(token))
         self.send_json(200, {"ok": True}, cookie=session_cookie("", 0))
 
+    def handle_task_resolution(self):
+        role = self.demo_role()
+        if not role:
+            self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
+            return
+        permissions = {"insemination": ROLE_KEYS["zootech"], "movement": ROLE_KEYS["zootech"],
+                       "exit": ROLE_KEYS["zootech"], "vet": ROLE_KEYS["vet"],
+                       "milk": ROLE_KEYS["operator"], "calving": ROLE_KEYS["operator"]}
+        body = self.read_json()
+        if body is None:
+            return
+        task_type, sheet, row = body.get("type"), body.get("sheet"), body.get("row")
+        if not isinstance(task_type, str) or task_type not in permissions:
+            self.send_json(422, {"error": "\u041d\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043d\u044b\u0439 \u0442\u0438\u043f \u0437\u0430\u0434\u0430\u0447\u0438"})
+            return
+        if role != permissions[task_type]:
+            self.send_json(403, {"error": "\u0417\u0430\u043a\u0440\u044b\u0442\u044c \u044d\u0442\u0443 \u0437\u0430\u0434\u0430\u0447\u0443 \u043c\u043e\u0436\u0435\u0442 \u0442\u043e\u043b\u044c\u043a\u043e \u043e\u0442\u0432\u0435\u0442\u0441\u0442\u0432\u0435\u043d\u043d\u044b\u0439 \u0441\u043f\u0435\u0446\u0438\u0430\u043b\u0438\u0441\u0442"})
+            return
+        if not isinstance(sheet, str) or not 1 <= len(sheet) <= 120 or not isinstance(row, int) or isinstance(row, bool) or row < 1:
+            self.send_json(422, {"error": "\u041b\u0438\u0441\u0442 \u0438 \u0441\u0442\u0440\u043e\u043a\u0430 \u0438\u0441\u0445\u043e\u0434\u043d\u043e\u0433\u043e \u0444\u0430\u0439\u043b\u0430 \u043d\u0435\u043a\u043e\u0440\u0440\u0435\u043a\u0442\u043d\u044b"})
+            return
+        report = STORE.import_report()
+        batch_id = report.get("batchId")
+        imported = STORE.get_import() or {}
+        diagnostics = imported.get("diagnostics", {})
+        diagnostic_key = {"insemination": "missingUltrasound", "movement": "unlinkedMovements",
+                          "exit": "unlinkedExits", "vet": "vetAmbiguous",
+                          "milk": "milkAnomalies", "calving": "calvesMissingRegistry"}[task_type]
+        candidates = diagnostics.get(diagnostic_key, [])
+        if task_type == "vet":
+            candidates = [item for item in candidates if not item.get("resolved")]
+        if not batch_id or not any(item.get("sheet") == sheet and item.get("row") == row for item in candidates):
+            self.send_json(409, {"error": "\u0417\u0430\u0434\u0430\u0447\u0430 \u0443\u0436\u0435 \u043d\u0435 \u0430\u043a\u0442\u0443\u0430\u043b\u044c\u043d\u0430. \u041e\u0431\u043d\u043e\u0432\u0438\u0442\u0435 \u0441\u043f\u0438\u0441\u043e\u043a."})
+            return
+        task_key = json.dumps([batch_id, task_type, sheet, row], ensure_ascii=False, separators=(",", ":"))
+        note = body.get("note", "")
+        if not isinstance(note, str):
+            self.send_json(422, {"error": "\u041f\u0440\u0438\u043c\u0435\u0447\u0430\u043d\u0438\u0435 \u0434\u043e\u043b\u0436\u043d\u043e \u0431\u044b\u0442\u044c \u0442\u0435\u043a\u0441\u0442\u043e\u043c"})
+            return
+        resolution = STORE.resolve_task(task_key, batch_id, task_type, sheet, row, note.strip()[:500], role)
+        self.send_json(200, {"resolution": resolution, "taskResolutions": STORE.task_resolutions(batch_id), "audit": STORE.audit()})
+
     def demo_role(self) -> str:
         user = self.current_user()
         return ROLE_KEYS.get(user.role, "") if user else ""
@@ -574,7 +618,8 @@ def merge_persisted_state(imported: dict) -> dict:
         group = str(animal.get("group") or "Без группы").strip() or "Без группы"
         groups[group] = groups.get(group, 0) + 1
     complete = sum(bool(a.get("inj") and a.get("birth") and a.get("breed") and a.get("history")) for a in animals)
-    return {**imported, "imported": bool(imported.get("sheets")), "animals": animals, "records": record_map, "audit": STORE.audit(), "diagnostics": diagnostics, "importReport": STORE.import_report(),
+    import_report = STORE.import_report()
+    return {**imported, "imported": bool(imported.get("sheets")), "animals": animals, "records": record_map, "audit": STORE.audit(), "diagnostics": diagnostics, "importReport": import_report, "taskResolutions": STORE.task_resolutions(import_report.get("batchId")),
             "summary": {"animalsTotal": len(animals), "activeHerd": len(active), "groups": groups, "completePassports": complete,
                         "incompletePassports": len(animals) - complete, "passportCompletenessPercent": round(complete / len(animals) * 100) if animals else 0}}
 

@@ -154,6 +154,39 @@ class ApiTests(unittest.TestCase):
         status, _ = self.call("POST", "/api/animals", {"id":"9123","name":"????"}, headers={"X-Demo-Role":"zootech"})
         self.assertEqual(status, 403)
 
+    def test_task_closure_is_role_checked_idempotent_and_persisted(self):
+        status, data = self.call("GET", "/api/demo", role=server.ROLE_KEYS["zootech"])
+        self.assertEqual(status, 200)
+        item = data["diagnostics"]["missingUltrasound"][0]
+        payload = {"type": "insemination", "sheet": item["sheet"], "row": item["row"], "note": "Проверено"}
+        denied, _ = self.call("POST", "/api/task-resolutions", payload, role=server.ROLE_KEYS["vet"])
+        self.assertEqual(denied, 403)
+        denied_manager, _ = self.call("POST", "/api/task-resolutions", payload, role=server.ROLE_KEYS["manager"])
+        self.assertEqual(denied_manager, 403)
+        closed, result = self.call("POST", "/api/task-resolutions", payload, role=server.ROLE_KEYS["zootech"])
+        self.assertEqual(closed, 200)
+        self.assertEqual(len(result["taskResolutions"]), 1)
+        resolution = result["resolution"]
+        self.assertEqual(resolution["role"], server.ROLE_KEYS["zootech"])
+        self.assertEqual(resolution["note"], "Проверено")
+        again, duplicate = self.call("POST", "/api/task-resolutions", payload)
+        self.assertEqual(again, 200)
+        self.assertEqual(len(duplicate["taskResolutions"]), 1)
+        persisted, state = self.call("GET", "/api/state")
+        self.assertEqual(persisted, 200)
+        self.assertEqual(state["taskResolutions"][0]["taskKey"], resolution["taskKey"])
+
+    def test_task_resolutions_are_scoped_to_import_batch(self):
+        store = Store(self.db_path)
+        try:
+            store.resolve_task("same-row", "batch-1", "milk", "Дойки", 7, "done", server.ROLE_KEYS["operator"])
+            store.resolve_task("same-row-new-batch", "batch-2", "milk", "Дойки", 7, "", server.ROLE_KEYS["operator"])
+            self.assertEqual(len(store.task_resolutions("batch-1")), 1)
+            self.assertEqual(len(store.task_resolutions("batch-2")), 1)
+            self.assertEqual(len(store.task_resolutions()), 2)
+        finally:
+            store.close()
+
     def test_demo_roles_events_edit_audit_and_exit_check(self):
         status, data = self.call("GET", "/api/demo", role=server.ROLE_KEYS["zootech"])
         self.assertEqual(status, 200)

@@ -14,7 +14,7 @@ from sqlalchemy import URL, create_engine, event, func, inspect, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from db_models import (AnimalEntity, AnimalEvent, AppSnapshot, AuditEntry, DemoUser,
-                       ImportBatch, ImportSourceRow, InventoryAssignment, LinkResolution,
+                       ImportBatch, ImportSourceRow, InventoryAssignment, LinkResolution, TaskResolution,
                        UserSession, utc_now)
 
 ROOT = Path(__file__).resolve().parent
@@ -324,6 +324,32 @@ class Store:
         with self.Session() as db:
             rows = db.scalars(select(LinkResolution)).all()
             return {f"{row.source_sheet}:{row.source_row}": row.animal_uid for row in rows}
+
+    def task_resolutions(self, batch_id: str | int | None = None) -> list[dict]:
+        with self.Session() as db:
+            query = select(TaskResolution).order_by(TaskResolution.id)
+            if batch_id is not None:
+                query = query.where(TaskResolution.batch_id == str(batch_id))
+            rows = db.scalars(query).all()
+            return [{"taskKey": row.task_key, "batchId": row.batch_id, "type": row.task_type,
+                     "sheet": row.source_sheet, "row": row.source_row, "note": row.note,
+                     "role": row.role, "createdAt": _iso(row.created_at)} for row in rows]
+
+    def resolve_task(self, task_key: str, batch_id: str | int, task_type: str,
+                     sheet: str, row: int, note: str, role: str) -> dict:
+        now = utc_now()
+        with self.Session.begin() as db:
+            model = db.scalar(select(TaskResolution).where(TaskResolution.task_key == task_key))
+            if model is None:
+                model = TaskResolution(task_key=task_key, batch_id=str(batch_id), task_type=task_type,
+                                       source_sheet=sheet, source_row=row, note=note, role=role, created_at=now)
+                db.add(model)
+                db.add(AuditEntry(role=role, action="close", entity="task", entity_id=task_key,
+                                  changes={"type": task_type, "sheet": sheet, "row": row, "note": note}, created_at=now))
+                db.flush()
+            return {"taskKey": model.task_key, "batchId": model.batch_id, "type": model.task_type,
+                    "sheet": model.source_sheet, "row": model.source_row, "note": model.note,
+                    "role": model.role, "createdAt": _iso(model.created_at)}
 
     def clear_links(self) -> None:
         with self.Session.begin() as db:
