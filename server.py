@@ -10,6 +10,7 @@ import secrets
 import hmac
 import os
 from datetime import datetime, timezone
+from datetime import date as calendar_date
 from datetime import timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -381,13 +382,53 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_json(200, {"readiness": self.exit_readiness(animal)})
 
     def exit_readiness(self, animal: dict) -> dict:
+        rules_path = ROOT / "data" / "rules.json"
+        try:
+            rules = json.loads(rules_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            rules = {"vaccinationValidityDays": 365}
+        validity_days = max(1, int(rules.get("vaccinationValidityDays", 365)))
+        today = calendar_date.today()
+        vaccine_dates = []
+        for item in animal.get("history", []):
+            if item.get("type") != "vaccine" or not item.get("date"):
+                continue
+            parsed = normalize_date(item.get("date"))
+            try:
+                vaccine_dates.append(calendar_date.fromisoformat(parsed.get("value", "")))
+            except (TypeError, ValueError):
+                continue
+        last_vaccine = max(vaccine_dates, default=None)
+        vaccination_current = bool(last_vaccine and last_vaccine <= today and (today - last_vaccine).days <= validity_days)
+        imported = STORE.get_import() or {}
+        incomplete_uids = set(imported.get("diagnostics", {}).get("incompleteAnimals", []))
+        batch_id = STORE.import_report().get("batchId")
+        resolved = {item["taskKey"] for item in STORE.task_resolutions(batch_id)}
+        task_types = {"missingUltrasound": "insemination", "unlinkedMovements": "movement", "unlinkedExits": "exit",
+                      "vetAmbiguous": "vet", "milkAnomalies": "milk", "calvesMissingRegistry": "calving"}
+        open_tasks = []
+        for diagnostic, task_type in task_types.items():
+            for item in imported.get("diagnostics", {}).get(diagnostic, []):
+                candidates = item.get("candidates") or []
+                candidate_match = any((candidate.get("uid") if isinstance(candidate, dict) else candidate) == animal.get("uid") for candidate in candidates)
+                same_animal = item.get("uid") == animal.get("uid") or candidate_match or (
+                    str(item.get("inventory") or "").removesuffix(".0") == str(animal.get("id") or "").removesuffix(".0") and bool(animal.get("id")))
+                key = json.dumps([batch_id or "", task_type, item.get("sheet") or "", int(item.get("row") or 0)], ensure_ascii=False, separators=(",", ":"))
+                if same_animal and key not in resolved and not item.get("resolved"):
+                    open_tasks.append(item)
+        exited = str(animal.get("status") or "").strip().casefold() in {"??????", "?????", "?????????????", "????????????"}
         checks = [
-            {"label": "ИНЖ заполнен и распознан", "ok": animal.get("injStatus") in ("valid", "normalized")},
-            {"label": "Указана дата рождения", "ok": animal.get("birthStatus") in ("ok", "review") and bool(animal.get("birth"))},
-            {"label": "Заполнено происхождение", "ok": bool(animal.get("mother") or animal.get("father") or animal.get("origin"))},
-            {"label": "Есть история животного", "ok": bool(animal.get("history"))},
+            {"label": "\u0418\u041d\u0416 \u0437\u0430\u043f\u043e\u043b\u043d\u0435\u043d \u0438 \u0440\u0430\u0441\u043f\u043e\u0437\u043d\u0430\u043d", "ok": animal.get("injStatus") in ("valid", "normalized")},
+            {"label": "\u0423\u043a\u0430\u0437\u0430\u043d\u0430 \u0434\u0430\u0442\u0430 \u0440\u043e\u0436\u0434\u0435\u043d\u0438\u044f", "ok": animal.get("birthStatus") in ("ok", "review") and bool(animal.get("birth"))},
+            {"label": "\u0423\u043a\u0430\u0437\u0430\u043d\u044b \u043c\u0430\u0442\u044c \u0438 \u043e\u0442\u0435\u0446", "ok": bool(animal.get("mother") and animal.get("father"))},
+            {"label": f"\u0415\u0441\u0442\u044c \u0432\u0430\u043a\u0446\u0438\u043d\u0430\u0446\u0438\u044f \u0437\u0430 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0435 {validity_days} \u0434\u043d\u0435\u0439", "ok": vaccination_current,
+             "detail": last_vaccine.isoformat() if last_vaccine else "\u0414\u0430\u0442\u0430 \u0432\u0430\u043a\u0446\u0438\u043d\u0430\u0446\u0438\u0438 \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u0430"},
+            {"label": "\u041d\u0435\u0442 \u043e\u0442\u043a\u0440\u044b\u0442\u044b\u0445 \u0437\u0430\u0434\u0430\u0447 \u043f\u043e \u0436\u0438\u0432\u043e\u0442\u043d\u043e\u043c\u0443", "ok": not open_tasks, "count": len(open_tasks)},
+            {"label": "\u0418\u0441\u0442\u043e\u0440\u0438\u044f \u043f\u0430\u0441\u043f\u043e\u0440\u0442\u0430 \u043f\u043e\u043b\u043d\u0430 \u043f\u043e \u043f\u0440\u043e\u0432\u0435\u0440\u0435\u043d\u043d\u044b\u043c \u043f\u043e\u043b\u044f\u043c", "ok": bool(animal.get("history")) and animal.get("uid") not in incomplete_uids},
+            {"label": "\u0416\u0438\u0432\u043e\u0442\u043d\u043e\u0435 \u0447\u0438\u0441\u043b\u0438\u0442\u0441\u044f \u0432 \u0441\u0442\u0430\u0434\u0435", "ok": not exited},
         ]
-        return {"animal": animal.get("name") or animal.get("id"), "checks": checks, "ready": all(x["ok"] for x in checks), "requiresConfirmation": True}
+        return {"animal": animal.get("name") or animal.get("id"), "checks": checks, "ready": all(x["ok"] for x in checks),
+                "requiresConfirmation": True, "ruleNote": rules.get("note", "")}
 
     def handle_link_record(self):
         role = self.demo_role()
