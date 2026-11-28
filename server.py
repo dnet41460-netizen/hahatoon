@@ -26,8 +26,15 @@ MAX_JSON = 1024 * 1024
 SESSION_SECONDS = 12 * 60 * 60
 DEMO_MODE = os.environ.get("BOVIID_DEMO", "1").strip().casefold() in {"1", "true", "yes"}
 ENVIRONMENT = os.environ.get("BOVIID_ENV", "development").strip().casefold()
-SECRET_KEY = os.environ.get("BOVIID_SECRET_KEY", "local-demo-only-change-before-deploy")
-BUILD_VERSION = os.environ.get("BOVIID_BUILD_VERSION", "dev")
+def local_secret_key() -> str:
+    secret_path = ROOT / ".boviid" / "session.key"
+    secret_path.parent.mkdir(parents=True, exist_ok=True)
+    if not secret_path.exists():
+        secret_path.write_text(secrets.token_urlsafe(48), encoding="ascii")
+    return secret_path.read_text(encoding="ascii").strip()
+
+SECRET_KEY = os.environ.get("BOVIID_SECRET_KEY") or local_secret_key()
+BUILD_VERSION = os.environ.get("BOVIID_BUILD_VERSION") or os.environ.get("RENDER_GIT_COMMIT", "dev")
 COOKIE_SECURE = ENVIRONMENT == "production" or os.environ.get("BOVIID_COOKIE_SECURE", "0").strip() == "1"
 
 def session_hash(token: str) -> str:
@@ -573,14 +580,15 @@ def merge_persisted_state(imported: dict) -> dict:
 
 
 def main():
-    seed_demo_accounts(STORE)
-    seed_sample_if_empty()
     if ENVIRONMENT == "production" and (not os.environ.get("BOVIID_SECRET_KEY") or len(SECRET_KEY) < 32):
         raise SystemExit("BOVIID_SECRET_KEY must be set to at least 32 characters in production")
+    if DEMO_MODE:
+        seed_demo_accounts(STORE)
+    seed_sample_if_empty()
     host = os.environ.get("BOVIID_HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8000"))
     server = ThreadingHTTPServer((host, port), Handler)
-    print(f"BoviID is running locally: http://{host}:{port}")
+    print(f"BoviID is running at http://{host}:{port}")
     print("Press Ctrl+C to stop.")
     try:
         server.serve_forever()

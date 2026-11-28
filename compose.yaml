@@ -6,8 +6,6 @@ services:
       POSTGRES_DB: boviid
       POSTGRES_USER: boviid
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env and set POSTGRES_PASSWORD}
-    ports:
-      - "127.0.0.1:5432:5432"
     volumes:
       - boviid_postgres:/var/lib/postgresql/data
     healthcheck:
@@ -15,6 +13,26 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      BOVIID_DATABASE_URL: postgresql+psycopg://boviid:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/boviid
+      BOVIID_SECRET_KEY: ${BOVIID_SECRET_KEY:?Set BOVIID_SECRET_KEY}
+      BOVIID_DEMO: ${BOVIID_DEMO:-1}
+      BOVIID_ENV: ${BOVIID_ENV:-development}
+      BOVIID_BUILD_VERSION: ${BOVIID_BUILD_VERSION:-local}
+      BOVIID_HOST: 0.0.0.0
+      PORT: 8000
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
 volumes:
   boviid_postgres:

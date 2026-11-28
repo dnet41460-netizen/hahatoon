@@ -1,8 +1,10 @@
 import http.client
 import json
+import os
 import re
 import threading
 import unittest
+from unittest.mock import patch
 import uuid
 import zipfile
 from pathlib import Path
@@ -273,6 +275,24 @@ class ApiTests(unittest.TestCase):
         status, _ = self.call("GET", "/api/me", headers={"Cookie":new_cookie})
         self.assertEqual(status, 401)
 
+    def test_production_startup_requires_secret(self):
+        with patch.object(server, "ENVIRONMENT", "production"), patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(SystemExit):
+                server.main()
+
+    def test_session_cookie_security_flags(self):
+        original = server.COOKIE_SECURE
+        try:
+            server.COOKIE_SECURE = False
+            cookie = server.session_cookie("token", 60)
+            self.assertIn("HttpOnly", cookie)
+            self.assertIn("SameSite=Lax", cookie)
+            self.assertNotIn("Secure", cookie)
+            server.COOKIE_SECURE = True
+            self.assertIn("; Secure", server.session_cookie("token", 60))
+        finally:
+            server.COOKIE_SECURE = original
+
     def test_config_and_no_store_headers(self):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         connection.request("GET", "/api/config")
@@ -282,6 +302,15 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(config["demoMode"])
         self.assertEqual(len(config["demoAccounts"]), 4)
         self.assertIn("no-store", response.getheader("Cache-Control", ""))
+        connection.close()
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        connection.request("GET", "/health")
+        response = connection.getresponse()
+        health = json.loads(response.read().decode("utf-8"))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(health["status"], "ok")
+        self.assertIn("version", health)
+        self.assertEqual(health["animals"], 0)
         connection.close()
 
     def test_first_start_seeds_sample_idempotently(self):
