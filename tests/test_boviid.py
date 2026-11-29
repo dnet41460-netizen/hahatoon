@@ -596,6 +596,20 @@ class ApiTests(unittest.TestCase):
         finally:
             server.COOKIE_SECURE = original
 
+    def test_cross_origin_writes_are_rejected_and_login_attempts_are_limited(self):
+        server.LOGIN_FAILURES.clear()
+        for _ in range(server.LOGIN_FAILURE_LIMIT):
+            status, _ = self.call("POST", "/api/login", {"username": "missing", "password": "wrong"})
+            self.assertEqual(status, 401)
+        status, _ = self.call("POST", "/api/login", {"username": "missing", "password": "wrong"})
+        self.assertEqual(status, 429)
+        server.LOGIN_FAILURES.clear()
+        status, _ = self.call("GET", "/api/state", role=server.ROLE_KEYS["zootech"])
+        self.assertEqual(status, 200)
+        denied, _ = self.call("POST", "/api/animals", {"name": "Cross-site"},
+                              headers={"Origin": "https://attacker.example", "Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(denied, 403)
+
     def test_config_and_no_store_headers(self):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         connection.request("GET", "/api/config")

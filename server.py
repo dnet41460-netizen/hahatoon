@@ -13,6 +13,7 @@ import os
 import html
 import time
 from collections import defaultdict, deque
+from threading import Lock
 from io import BytesIO
 from datetime import datetime, timezone
 from datetime import date as calendar_date
@@ -45,6 +46,10 @@ SECRET_KEY = os.environ.get("BOVIID_SECRET_KEY") or local_secret_key()
 BUILD_VERSION = os.environ.get("BOVIID_BUILD_VERSION") or os.environ.get("RENDER_GIT_COMMIT", "dev")
 COOKIE_SECURE = ENVIRONMENT == "production" or os.environ.get("BOVIID_COOKIE_SECURE", "0").strip() == "1"
 PUBLIC_HITS: dict[str, deque] = defaultdict(deque)
+LOGIN_FAILURES: dict[str, deque] = defaultdict(deque)
+LOGIN_FAILURE_LOCK = Lock()
+LOGIN_WINDOW_SECONDS = 600
+LOGIN_FAILURE_LIMIT = 10
 
 def session_hash(token: str) -> str:
     return hmac.new(SECRET_KEY.encode("utf-8"), token.encode("ascii", "ignore"), hashlib.sha256).hexdigest()
@@ -114,6 +119,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == "/api/demo" and not self.check_same_origin():
+            return
         if path in ("/", "/index.html", "/for-experts"):
             return self.send_index_html()
         if path in ("/app.js", "/styles.css"):
@@ -342,6 +349,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if not self.check_same_origin():
+            return
         path = urlparse(self.path).path
         if path == "/api/login":
             self.handle_login()
@@ -392,6 +401,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(404, {"error": "Маршрут API не найден"})
 
     def do_PUT(self):
+        if not self.check_same_origin():
+            return
         path = urlparse(self.path).path
         match = re.fullmatch(r"/api/animals/(.+)", path)
         if match:
@@ -703,17 +714,47 @@ class Handler(SimpleHTTPRequestHandler):
         return {"username": user.username, "displayName": user.display_name, "role": ROLE_KEYS.get(user.role, "")}
 
     def handle_login(self):
+        client = self.client_address[0]
+        if os.environ.get("RENDER"):
+            forwarded = self.headers.get("X-Forwarded-For", "").split(",", 1)[0].strip()
+            if forwarded:
+                client = forwarded
+        now = time.monotonic()
+        with LOGIN_FAILURE_LOCK:
+            failures = LOGIN_FAILURES[client]
+            while failures and now - failures[0] > LOGIN_WINDOW_SECONDS:
+                failures.popleft()
+            if len(failures) >= LOGIN_FAILURE_LIMIT:
+                self.send_json(429, {"error": "Слишком много попыток входа. Повторите через 10 минут."})
+                return
         body = self.read_json()
         if body is None:
             return
         user = STORE.demo_user(str(body.get("username", "")).strip())
         if not user or not password_matches(str(body.get("password", "")), user.password_hash):
+            with LOGIN_FAILURE_LOCK:
+                LOGIN_FAILURES[client].append(now)
             self.send_json(401, {"error": "\u041d\u0435\u0432\u0435\u0440\u043d\u044b\u0439 \u043b\u043e\u0433\u0438\u043d \u0438\u043b\u0438 \u043f\u0430\u0440\u043e\u043b\u044c"})
             return
+        with LOGIN_FAILURE_LOCK:
+            LOGIN_FAILURES.pop(client, None)
         token = secrets.token_urlsafe(32)
         token_hash = session_hash(token)
         STORE.create_session(user.id, token_hash, __import__("datetime").datetime.now(__import__("datetime").timezone.utc) + timedelta(seconds=SESSION_SECONDS))
         self.send_json(200, self.user_view(user), cookie=session_cookie(token, SESSION_SECONDS))
+
+    def check_same_origin(self) -> bool:
+        """Reject browser writes initiated by a different origin."""
+        if self.headers.get("Sec-Fetch-Site", "").casefold() == "cross-site":
+            self.send_json(403, {"error": "Запрос с другого сайта заблокирован."})
+            return False
+        origin = self.headers.get("Origin")
+        if origin:
+            from urllib.parse import urlsplit
+            if urlsplit(origin).netloc.casefold() != self.headers.get("Host", "").casefold():
+                self.send_json(403, {"error": "Источник запроса не совпадает с BoviID."})
+                return False
+        return True
 
     def handle_switch_account(self):
         if not DEMO_MODE:
