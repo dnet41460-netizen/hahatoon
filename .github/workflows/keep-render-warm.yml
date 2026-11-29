@@ -1,32 +1,61 @@
 name: Keep BoviID warm for hackathon
 
 on:
-  schedule:
-    - cron: "2-59/5 * * * *"
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: read
+
+concurrency:
+  group: boviid-keep-warm
+  cancel-in-progress: false
 
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 6
     steps:
-      - name: Ping Render health until the demo deadline
+      - name: Ping Render and schedule the next five-minute check
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
         run: |
           python - <<'PY'
+          import json
+          import os
+          import time
           from datetime import datetime, timezone
-          from urllib.request import urlopen
+          from urllib.request import Request, urlopen
 
           deadline = datetime(2026, 12, 4, 7, 0, tzinfo=timezone.utc)
+          started = time.monotonic()
           if datetime.now(timezone.utc) >= deadline:
               print("Hackathon demo window ended; no keep-warm request sent.")
               raise SystemExit(0)
+
           print("Pinging the public BoviID health endpoint.")
           with urlopen("https://boviid.onrender.com/health", timeout=150) as response:
               print(response.status, response.read(512).decode("utf-8"))
               if response.status != 200:
                   raise SystemExit("BoviID health endpoint did not return HTTP 200")
+
+          time.sleep(max(0, 300 - (time.monotonic() - started)))
+          if datetime.now(timezone.utc) >= deadline:
+              print("Hackathon demo window ended; no next ping was scheduled.")
+              raise SystemExit(0)
+
+          repository = os.environ["GH_REPOSITORY"]
+          endpoint = f"https://api.github.com/repos/{repository}/actions/workflows/keep-render-warm.yml/dispatches"
+          request = Request(endpoint, data=json.dumps({"ref": "main"}).encode(), method="POST", headers={
+              "Accept": "application/vnd.github+json",
+              "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "Content-Type": "application/json",
+          })
+          with urlopen(request, timeout=30) as response:
+              if response.status not in (200, 201, 204):
+                  raise SystemExit(f"Next keep-warm dispatch failed with HTTP {response.status}")
+          print("Next five-minute keep-warm check was queued.")
           PY
