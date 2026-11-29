@@ -14,6 +14,8 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import quote
 
+import pandas as pd
+
 import domain
 import import_tools
 import server
@@ -26,9 +28,34 @@ from reproduction import (
     reproduction_analytics,
     split_lactations,
 )
+from scripts.reconcile_workbook import compare_counts, reference_counts
 from storage import Store
 
 ROLE_USERS = {server.ROLE_KEYS[key]: key for key in ("zootech", "vet", "operator", "manager")}
+
+
+class ReferenceReconciliationTests(unittest.TestCase):
+    def test_pandas_reference_counts_and_difference_report(self):
+        registry = pd.DataFrame([
+            [11, "KZT 123 456 789", "Thea", None, None, "2020-01-01", None,
+             None, None, None, None, None, "В стаде"],
+            [11, "bad-tag", "Zenzi", None, None, "2020-02-01", None,
+             None, None, None, None, None, "В стаде"],
+            [12, None, "Calf", None, None, "2021-01-01", None,
+             None, None, None, None, None, "Выбыла"],
+            [None] * 13,
+        ])
+        inseminations = pd.DataFrame([
+            [None] * 6 + ["2020-01-01", ""],
+            [None] * 6 + ["", "Стельная"],
+            [None] * 8,
+        ])
+        reference = reference_counts(registry, inseminations)
+        self.assertEqual(reference, {"animals": 3, "activeAnimals": 2, "injReview": 2,
+                                     "inventoryCollisions": 1, "missingUltrasound": 2})
+        self.assertEqual(compare_counts(reference, reference), {})
+        self.assertEqual(compare_counts(reference, {**reference, "animals": 4}),
+                         {"animals": {"pandas": 3, "application": 4}})
 
 
 class StorageUrlTests(unittest.TestCase):
