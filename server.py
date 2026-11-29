@@ -216,10 +216,24 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
                 return
             uid = unquote(path[len("/api/animals/"):-len("/history")].strip("/"))
-            animal = next((item for item in current_animals() if item.get("uid") == uid), None)
+            animal = STORE.animal(uid)
             if not animal:
                 self.send_json(404, {"error": "\u0416\u0438\u0432\u043e\u0442\u043d\u043e\u0435 \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u043e"})
                 return
+            history = STORE.animal_history(uid) or animal.get("history", [])
+            linked_rows = STORE.animal_linked_sources(uid)
+            existing_vet_rows = {event.get("row") for event in history if event.get("type") == "vet"}
+            for linked in linked_rows:
+                source = linked["data"]
+                if linked["row"] in existing_vet_rows:
+                    continue
+                parsed_date = normalize_date(source.get("Дата"))
+                history.append({"type": "vet", "date": parsed_date["value"] or str(source.get("Дата") or ""),
+                                "diagnosis": str(source.get("Диагноз") or ""), "medicine": str(source.get("Препарат") or ""),
+                                "dose": str(source.get("Доза") or ""), "courseDays": source.get("Курс, дн."),
+                                "milkWaitDays": source.get("Ожидание по молоку, дн."),
+                                "veterinarian": str(source.get("Ветврач") or ""), "row": linked["row"], "manuallyLinked": True})
+            history.sort(key=lambda event: (event.get("date") or "", event.get("row") or event.get("recordId") or 0))
             rules = json.loads((ROOT / "data" / "rules.json").read_text(encoding="utf-8"))
             groups = split_lactations(animal.get("milkRecords", []))
             lactations = []
@@ -229,7 +243,7 @@ class Handler(SimpleHTTPRequestHandler):
                 lactations.append({"number": index, "model": fit, "deviation": deviation})
             fit = lactations[-1]["model"] if lactations else None
             deviation = lactations[-1]["deviation"] if lactations else None
-            self.send_json(200, {"uid": uid, "history": animal.get("history", []), "milkRecords": animal.get("milkRecords", []),
+            self.send_json(200, {"uid": uid, "history": history, "milkRecords": animal.get("milkRecords", []),
                                  "lactation": fit, "lactations": lactations, "lactationDeviation": deviation})
         elif path.startswith("/api/"):
             self.send_json(404, {"error": "Маршрут API не найден"})
@@ -871,8 +885,9 @@ def validate_animal(value: dict) -> tuple[dict, str | None]:
     return animal, None
 
 
-def current_animals() -> list[dict]:
-    imported = STORE.get_import()
+def current_animals(imported: dict | None = None) -> list[dict]:
+    if imported is None:
+        imported = STORE.get_import()
     base = list(imported.get("animals", [])) if imported else []
     overrides = STORE.animal_overrides()
     found = {a.get("uid") for a in base}
@@ -934,7 +949,7 @@ def rank_vet_candidates(item: dict, source: dict, animals_by_uid: dict[str, dict
 
 
 def merge_persisted_state(imported: dict) -> dict:
-    animals = current_animals()
+    animals = current_animals(imported)
     links = STORE.links()
     diagnostics = imported.get("diagnostics", {})
     resolved_rows = []
@@ -962,7 +977,7 @@ def merge_persisted_state(imported: dict) -> dict:
         extra = record_map.get(animal.get("uid", ""), [])
         if extra:
             animal["history"] = [*animal.get("history", []), *extra]
-        animal["history"].sort(key=lambda x: (x.get("date") or "", x.get("row") or x.get("recordId") or 0))
+            animal["history"].sort(key=lambda x: (x.get("date") or "", x.get("row") or x.get("recordId") or 0))
     diagnostics = {**diagnostics, "vetAmbiguous": resolved_rows + unresolved_rows}
     diagnostics.setdefault("summary", {})["ambiguousVetLinks"] = len(unresolved_rows)
     diagnostics["summary"]["resolvedVetLinks"] = len(resolved_rows)

@@ -10,7 +10,7 @@ from typing import Any
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import URL, create_engine, event, func, inspect, select
+from sqlalchemy import URL, create_engine, event, func, inspect, or_, select
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -193,7 +193,7 @@ class Store:
         return entry
 
     @staticmethod
-    def _animal_model(animal: dict, batch_id: int | None) -> AnimalEntity:
+    def _animal_model(animal: dict, batch_id: int | None, updated_at=None) -> AnimalEntity:
         corrected = bool(animal.get("injStatus") == "normalized" or animal.get("inventoryOriginal") and animal.get("inventoryOriginal") != animal.get("id") or animal.get("birthOriginal") != animal.get("birth") or
                          animal.get("breedOriginal") and animal.get("breedOriginal") != animal.get("breed") or
                          animal.get("groupOriginal") and animal.get("groupOriginal") != animal.get("group"))
@@ -201,7 +201,7 @@ class Store:
                             name=str(animal.get("name") or ""), status=str(animal.get("status") or ""), breed=str(animal.get("breed") or ""),
                             group_name=str(animal.get("group") or ""), birth_date=animal.get("birth"), birth_raw=str(animal.get("birthOriginal") or animal.get("birth") or ""),
                             source_sheet=animal.get("sourceSheet") or "Реестр", source_row=animal.get("sourceRow"), automatically_corrected=corrected,
-                            payload=animal, import_batch_id=batch_id)
+                            payload=animal, import_batch_id=batch_id, updated_at=updated_at or utc_now())
 
     @staticmethod
     def _event_model(record: dict, role: str = "", event_id: int | None = None, batch_id: int | None = None) -> AnimalEvent:
@@ -257,7 +257,7 @@ class Store:
             animals = []
             assignments = []
             for animal in value.get("animals", []):
-                animals.append(self._animal_model(animal, batch.id))
+                animals.append(self._animal_model(animal, batch.id, batch.imported_at))
                 if animal.get("id"):
                     assignments.append(InventoryAssignment(animal_uid=animal["uid"], inventory_number=str(animal["id"]),
                                                            valid_from=None, valid_to=None, source_sheet="Реестр", source_row=animal.get("sourceRow"),
@@ -352,8 +352,29 @@ class Store:
 
     def animal_overrides(self) -> dict[str, dict]:
         with self.Session() as db:
-            rows = db.scalars(select(AnimalEntity)).all()
+            rows = db.scalars(select(AnimalEntity).outerjoin(
+                ImportBatch, AnimalEntity.import_batch_id == ImportBatch.id
+            ).where(or_(AnimalEntity.import_batch_id.is_(None), AnimalEntity.updated_at > ImportBatch.imported_at))).all()
             return {item.uid: item.payload for item in rows}
+
+    def animal(self, uid: str) -> dict | None:
+        with self.Session() as db:
+            row = db.get(AnimalEntity, uid)
+            return row.payload if row else None
+
+    def animal_linked_sources(self, uid: str) -> list[dict]:
+        with self.Session() as db:
+            active = db.get(AppSnapshot, "import")
+            batch_id = active.value.get("batchId") if active and isinstance(active.value, dict) else None
+            if not batch_id:
+                return []
+            rows = db.execute(select(ImportSourceRow.source_sheet, ImportSourceRow.source_row,
+                                     ImportSourceRow.raw_data).join(
+                LinkResolution, (LinkResolution.source_sheet == ImportSourceRow.source_sheet) &
+                                (LinkResolution.source_row == ImportSourceRow.source_row)
+            ).where(LinkResolution.animal_uid == uid, ImportSourceRow.import_batch_id == batch_id,
+                     LinkResolution.source_sheet == "Ветжурнал")).all()
+            return [{"sheet": row.source_sheet, "row": row.source_row, "data": row.raw_data} for row in rows]
 
     def create_record(self, record: dict, role: str) -> tuple[dict, dict]:
         now = utc_now()
