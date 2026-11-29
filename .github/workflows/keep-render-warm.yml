@@ -2,7 +2,7 @@ name: Keep BoviID warm for hackathon
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -20,7 +20,7 @@ jobs:
           from datetime import datetime, timezone
           from urllib.request import urlopen
 
-          deadline = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
+          deadline = datetime(2026, 12, 4, 7, 0, tzinfo=timezone.utc)
           if datetime.now(timezone.utc) >= deadline:
               print("Hackathon demo window ended; no keep-warm request sent.")
               raise SystemExit(0)
