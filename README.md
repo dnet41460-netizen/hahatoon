@@ -155,3 +155,12 @@ Cookie сессии отмечается `HttpOnly`, `SameSite=Lax` и `Secure` в production. Сер
 ## Быстрая проверка экранов
 
 Playwright-проверка прошла по доступным разделам для зоотехника, ветеринара, оператора и руководителя при ширине 1440 и 375 px. На телефоне обнаружилось горизонтальное переполнение верхней панели из-за дублирующих бейджа набора данных и роли; на узком экране они скрыты, роль остаётся в карточке пользователя. Повторный проход: горизонтального переполнения нет во всех проверенных разделах. Это проверка навигации и ширины страницы; она не заменяет ручную проверку всех форм и состояний сети.
+
+
+## Project guides
+
+- Architecture and data model: `docs/ARCHITECTURE.md`
+- Pilot deployment and data transfer: `docs/PILOT.md`
+- Jury walkthrough: `docs/DEMO_SCRIPT.md`
+- Screen audit: `docs/AUDIT.md`
+- Scale measurements: `docs/SCALE_BENCHMARK.md`
