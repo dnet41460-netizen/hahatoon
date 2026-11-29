@@ -1,0 +1,32 @@
+name: Keep BoviID warm for hackathon
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Ping Render health until the demo deadline
+        shell: bash
+        run: |
+          python - <<'PY'
+          from datetime import datetime, timezone
+          from urllib.request import urlopen
+
+          deadline = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
+          if datetime.now(timezone.utc) >= deadline:
+              print("Hackathon demo window ended; no keep-warm request sent.")
+              raise SystemExit(0)
+          print("Pinging the public BoviID health endpoint.")
+          with urlopen("https://boviid.onrender.com/health", timeout=150) as response:
+              print(response.status, response.read(512).decode("utf-8"))
+              if response.status != 200:
+                  raise SystemExit("BoviID health endpoint did not return HTTP 200")
+          PY
