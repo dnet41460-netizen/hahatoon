@@ -1,7 +1,6 @@
 """Loopback-only HTTP API and static server for the BoviID hackathon MVP."""
 from __future__ import annotations
 
-import copy
 import gzip
 import hashlib
 import hmac
@@ -57,6 +56,8 @@ BUILD_VERSION = os.environ.get("BOVIID_BUILD_VERSION") or os.environ.get("RENDER
 COOKIE_SECURE = ENVIRONMENT == "production" or os.environ.get("BOVIID_COOKIE_SECURE", "0").strip() == "1"
 FULL_DEMO_CACHE: dict | None = None
 FULL_DEMO_CONTENT_HASH = ""
+IMPORT_CACHE: dict | None = None
+IMPORT_CACHE_CONTENT_HASH = ""
 PUBLIC_HITS: dict[str, deque] = defaultdict(deque)
 LOGIN_FAILURES: dict[str, deque] = defaultdict(deque)
 LOGIN_FAILURE_LOCK = Lock()
@@ -1002,7 +1003,11 @@ def current_animals(imported: dict | None = None) -> list[dict]:
     base = list(imported.get("animals", [])) if imported else []
     overrides = STORE.animal_overrides()
     found = {a.get("uid") for a in base}
-    merged = [{**a, **overrides[a["uid"]]} if a.get("uid") in overrides else a for a in base]
+    merged = [{**a, "history": list(a.get("history", [])),
+               "milkRecords": list(a.get("milkRecords", [])), **overrides[a["uid"]]}
+              if a.get("uid") in overrides else {**a, "history": list(a.get("history", [])),
+                                                   "milkRecords": list(a.get("milkRecords", []))}
+              for a in base]
     merged.extend(a for uid, a in overrides.items() if uid not in found)
     return merged
 
@@ -1062,7 +1067,8 @@ def rank_vet_candidates(item: dict, source: dict, animals_by_uid: dict[str, dict
 def merge_persisted_state(imported: dict) -> dict:
     animals = current_animals(imported)
     links = STORE.links()
-    diagnostics = imported.get("diagnostics", {})
+    diagnostics = {**imported.get("diagnostics", {}),
+                   "summary": dict(imported.get("diagnostics", {}).get("summary", {}))}
     resolved_rows = []
     unresolved_rows = []
     animal_by_uid = {a.get("uid"): a for a in animals}
@@ -1261,11 +1267,15 @@ def seed_sample_if_empty():
 
 def get_import_data() -> dict | None:
     """Return the active import, using the bundled full demo as its canonical source."""
-    if FULL_DEMO_CACHE is not None:
-        active_hash = STORE.import_report().get("contentHash")
-        if active_hash == FULL_DEMO_CONTENT_HASH:
-            return copy.deepcopy(FULL_DEMO_CACHE)
-    return STORE.get_import()
+    global IMPORT_CACHE, IMPORT_CACHE_CONTENT_HASH
+    active_hash = STORE.import_report().get("contentHash")
+    if FULL_DEMO_CACHE is not None and active_hash == FULL_DEMO_CONTENT_HASH:
+        return dict(FULL_DEMO_CACHE)
+    if IMPORT_CACHE is not None and active_hash == IMPORT_CACHE_CONTENT_HASH:
+        return dict(IMPORT_CACHE)
+    IMPORT_CACHE = STORE.get_import()
+    IMPORT_CACHE_CONTENT_HASH = active_hash
+    return dict(IMPORT_CACHE) if IMPORT_CACHE is not None else None
 
 
 if __name__ == "__main__":

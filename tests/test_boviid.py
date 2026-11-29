@@ -244,6 +244,8 @@ class ApiTests(unittest.TestCase):
         self.session_cookie = ""
         server.FULL_DEMO_CACHE = None
         server.FULL_DEMO_CONTENT_HASH = ""
+        server.IMPORT_CACHE = None
+        server.IMPORT_CACHE_CONTENT_HASH = ""
 
     def tearDown(self):
         server.STORE.close()
@@ -700,6 +702,18 @@ class ApiTests(unittest.TestCase):
         imported = server.STORE.get_import()
         self.assertEqual(len(imported["animals"]), 300)
         self.assertEqual(len(imported["sheets"]), 9)
+
+    def test_import_snapshot_is_cached_after_first_database_read(self):
+        server.seed_sample_if_empty()
+        with patch.object(server.STORE, "get_import", wraps=server.STORE.get_import) as load_snapshot:
+            first = server.get_import_data()
+            second = server.get_import_data()
+        original_name = first["animals"][0]["name"]
+        server.client_state(server.merge_persisted_state(second))
+        third = server.get_import_data()
+        self.assertEqual(len(first["animals"]), 300)
+        self.assertEqual(third["animals"][0]["name"], original_name)
+        self.assertEqual(load_snapshot.call_count, 1)
 
     def test_production_seeds_all_animals_from_compact_full_demo(self):
         with patch.object(server, "ENVIRONMENT", "production"):

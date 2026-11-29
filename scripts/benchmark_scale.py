@@ -74,6 +74,9 @@ def main() -> None:
             started = time.perf_counter()
             status, state_payload, _ = request(opener, base + "/api/state")
             state_seconds = time.perf_counter() - started
+            started = time.perf_counter()
+            status, cached_state_payload, _ = request(opener, base + "/api/state")
+            cached_state_seconds = time.perf_counter() - started
             state = json.loads(state_payload)
             assert status == 200 and len(state.get("animals", [])) == 2_255
             uid = state["animals"][0]["uid"]
@@ -86,7 +89,8 @@ def main() -> None:
             assert status == 200 and json.loads(history_payload).get("history") is not None
 
             print(f"Import API (parse + normalize + persist + response): {import_seconds:.2f}s")
-            print(f"First-screen state API (including calendar and aggregates): {state_seconds:.2f}s; payload={len(state_payload):,} bytes")
+            print(f"First-screen state API (cold snapshot load): {state_seconds:.2f}s; payload={len(state_payload):,} bytes")
+            print(f"First-screen state API (cached): {cached_state_seconds:.2f}s; payload={len(cached_state_payload):,} bytes")
             print(f"Animal history API: {history_seconds:.2f}s; payload={len(history_payload):,} bytes")
             print("Largest state fields: " + ", ".join(f"{key}={size:,} B" for key, size in largest))
 
