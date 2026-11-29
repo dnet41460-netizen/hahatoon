@@ -3,6 +3,7 @@ services:
     name: boviid
     runtime: docker
     plan: free
+    autoDeployTrigger: commit
     healthCheckPath: /health
     envVars:
       - key: BOVIID_ENV
