@@ -58,6 +58,14 @@ class ReferenceReconciliationTests(unittest.TestCase):
                          {"animals": {"pandas": 3, "application": 4}})
 
 
+class DemoModeSecurityTests(unittest.TestCase):
+    def test_demo_mode_defaults_on_only_outside_production(self):
+        self.assertTrue(server.demo_mode_enabled("development", None))
+        self.assertFalse(server.demo_mode_enabled("production", None))
+        self.assertFalse(server.demo_mode_enabled("production", "0"))
+        self.assertTrue(server.demo_mode_enabled("production", "1"))
+
+
 class StorageUrlTests(unittest.TestCase):
     def test_render_demo_uses_ephemeral_sqlite_even_with_postgres_url(self):
         with patch.dict(os.environ, {
@@ -637,6 +645,12 @@ class ApiTests(unittest.TestCase):
         with (patch.object(server, "ENVIRONMENT", "production"),
               patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit)):
             server.main()
+
+    def test_login_refuses_demo_accounts_when_demo_flag_is_disabled(self):
+        with patch.object(server, "DEMO_MODE", False):
+            status, result = self.call("POST", "/api/login", {"username": "zootech", "password": "boviid123"})
+        self.assertEqual(status, 403)
+        self.assertEqual(result["error"], "Демо-вход отключён")
 
     def test_session_cookie_security_flags(self):
         original = server.COOKIE_SECURE

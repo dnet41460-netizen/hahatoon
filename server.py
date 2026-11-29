@@ -42,8 +42,17 @@ STORE = Store()
 MAX_UPLOAD = 25 * 1024 * 1024
 MAX_JSON = 1024 * 1024
 SESSION_SECONDS = 12 * 60 * 60
-DEMO_MODE = os.environ.get("BOVIID_DEMO", "1").strip().casefold() in {"1", "true", "yes"}
 ENVIRONMENT = os.environ.get("BOVIID_ENV", "development").strip().casefold()
+
+
+def demo_mode_enabled(environment: str, configured_flag: str | None) -> bool:
+    """Default demo accounts on locally, but require an explicit production flag."""
+    if configured_flag is None:
+        return environment != "production"
+    return configured_flag.strip().casefold() in {"1", "true", "yes"}
+
+
+DEMO_MODE = demo_mode_enabled(ENVIRONMENT, os.environ.get("BOVIID_DEMO"))
 def local_secret_key() -> str:
     secret_path = ROOT / ".boviid" / "session.key"
     secret_path.parent.mkdir(parents=True, exist_ok=True)
@@ -780,6 +789,9 @@ class Handler(SimpleHTTPRequestHandler):
         return {"username": user.username, "displayName": user.display_name, "role": ROLE_KEYS.get(user.role, "")}
 
     def handle_login(self):
+        if not DEMO_MODE:
+            self.send_json(403, {"error": "Демо-вход отключён"})
+            return
         client = self.client_address[0]
         if os.environ.get("RENDER"):
             forwarded = self.headers.get("X-Forwarded-For", "").split(",", 1)[0].strip()
