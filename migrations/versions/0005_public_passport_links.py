@@ -1,6 +1,6 @@
 """Add random-token public passport verification links."""
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0005_public_passport_links"
 down_revision = "0004_audit_hash_chain"

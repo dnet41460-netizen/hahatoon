@@ -149,3 +149,5 @@ python scripts/smoke_test.py https://boviid.onrender.com
 ## «ащита входа и запросов
 
 Cookie сессии отмечаетс€ `HttpOnly`, `SameSite=Lax` и `Secure` в production. —ервер отклон€ет запросы записи с чужим `Origin` или `Sec-Fetch-Site: cross-site`; неудачные входы ограничены дес€тью попытками с одного адреса за дес€ть минут. API провер€ет роль на сервере. Ёти меры Ч защита демонстрационного прототипа, а не замена промышленной схемы идентификации и управлени€ секретами.
+
+ƒл€ локальной проверки качества установите `python -m pip install -r requirements-dev.txt`, затем запустите `python -m unittest discover -s tests -q` и `python -m ruff check .`. CI выполн€ет те же проверки на GitHub Actions.

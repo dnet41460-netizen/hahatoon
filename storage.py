@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,9 +14,22 @@ from sqlalchemy import URL, create_engine, event, func, inspect, or_, select
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
-from db_models import (AnimalEntity, AnimalEvent, AppSnapshot, AuditEntry, AuditHead, DemoUser, PublicPassportLink,
-                       ImportBatch, ImportSourceRow, InventoryAssignment, LinkResolution, TaskResolution,
-                       UserSession, utc_now)
+from db_models import (
+    AnimalEntity,
+    AnimalEvent,
+    AppSnapshot,
+    AuditEntry,
+    AuditHead,
+    DemoUser,
+    ImportBatch,
+    ImportSourceRow,
+    InventoryAssignment,
+    LinkResolution,
+    PublicPassportLink,
+    TaskResolution,
+    UserSession,
+    utc_now,
+)
 
 ROOT = Path(__file__).resolve().parent
 
@@ -32,10 +45,10 @@ def _default_database() -> Path | str:
 def _audit_digest(entry: AuditEntry, previous: str) -> str:
     created = entry.created_at
     if isinstance(created, str):
-        created = datetime.fromisoformat(created.replace("Z", "+00:00"))
+        created = datetime.fromisoformat(created.replace("Z", "+00:00"))  # noqa: FURB162 Python 3.10 lacks fromisoformat Z support.
     if created.tzinfo is None:
-        created = created.replace(tzinfo=timezone.utc)
-    created = created.astimezone(timezone.utc).isoformat(timespec="microseconds")
+        created = created.replace(tzinfo=UTC)
+    created = created.astimezone(UTC).isoformat(timespec="microseconds")
     material = {"id": entry.id, "role": entry.role, "action": entry.action,
                 "entity": entry.entity, "entityId": entry.entity_id,
                 "changes": entry.changes or {}, "createdAt": created,
@@ -49,7 +62,7 @@ def _iso(value: datetime | None) -> str:
     if value is None:
         return ""
     if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
+        value = value.replace(tzinfo=UTC)
     return value.astimezone().isoformat(timespec="seconds")
 
 
@@ -540,7 +553,7 @@ class Store:
                 return False
             old_expiry = old_session.expires_at
             if old_expiry.tzinfo is None:
-                old_expiry = old_expiry.replace(tzinfo=timezone.utc)
+                old_expiry = old_expiry.replace(tzinfo=UTC)
             if old_expiry <= utc_now():
                 db.delete(old_session)
                 return False
@@ -555,7 +568,7 @@ class Store:
                 return None
             expires_at = session.expires_at
             if expires_at.tzinfo is None:
-                expires_at = expires_at.replace(tzinfo=timezone.utc)
+                expires_at = expires_at.replace(tzinfo=UTC)
             if expires_at <= utc_now():
                 return None
             return db.get(DemoUser, session.user_id)

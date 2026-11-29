@@ -3,13 +3,11 @@ from __future__ import annotations
 
 import difflib
 import io
-import re
 import zipfile
 from collections.abc import Mapping
 from xml.sax.saxutils import escape
 
 from domain import EXPECTED_SHEETS, analyze_book, key_text
-
 
 IMPORT_SCHEMA: dict[str, dict[str, tuple[str, ...]]] = {
     "Реестр": {

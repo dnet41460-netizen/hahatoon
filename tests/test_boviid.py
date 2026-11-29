@@ -1,27 +1,32 @@
-import http.client
 import gzip
 import hashlib
+import http.client
 import json
 import os
 import re
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
 import uuid
 import zipfile
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import quote
 
 import domain
 import import_tools
 import server
 import storage
-from demo_data import demo_result
-from storage import Store
 from db_models import AnimalEntity, AuditEntry
-from reproduction import fit_wood_curve, lactation_deviation, reproduction_analytics, split_lactations
+from demo_data import demo_result
+from reproduction import (
+    fit_wood_curve,
+    lactation_deviation,
+    reproduction_analytics,
+    split_lactations,
+)
+from storage import Store
 
 ROLE_USERS = {server.ROLE_KEYS[key]: key for key in ("zootech", "vet", "operator", "manager")}
 
@@ -195,7 +200,7 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(len(result["animals"]), 1)
         self.assertEqual(result["animals"][0]["inj"], "KZT198581599")
         self.assertEqual(result["animals"][0]["breed"], "Голштинская")
-        csv_result = domain.parse_csv("Инв. №;ИНЖ;Кличка\n9002;T126346630;CSV-корова\n".encode("utf-8"), "registry.csv")
+        csv_result = domain.parse_csv("Инв. №;ИНЖ;Кличка\n9002;T126346630;CSV-корова\n".encode(), "registry.csv")
         self.assertEqual(csv_result["sheets"]["Реестр"]["rows"][0]["Кличка"], "CSV-корова")
 
     def test_publishable_sample_has_300_anonymized_animals_and_provenance(self):
@@ -561,7 +566,7 @@ class ApiTests(unittest.TestCase):
                 connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
                 connection.request("POST", "/api/switch-account", body=json.dumps({"username":username}), headers={"Content-Type":"application/json", "Cookie":cookie})
                 response = connection.getresponse()
-                switched = json.loads(response.read().decode("utf-8"))
+                response.read()
                 self.assertEqual(response.status, 200)
                 cookie = response.getheader("Set-Cookie", "").split(";", 1)[0]
                 connection.close()
@@ -579,9 +584,9 @@ class ApiTests(unittest.TestCase):
                 role_connection.close()
 
     def test_production_startup_requires_secret(self):
-        with patch.object(server, "ENVIRONMENT", "production"), patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(SystemExit):
-                server.main()
+        with (patch.object(server, "ENVIRONMENT", "production"),
+              patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit)):
+            server.main()
 
     def test_session_cookie_security_flags(self):
         original = server.COOKIE_SECURE

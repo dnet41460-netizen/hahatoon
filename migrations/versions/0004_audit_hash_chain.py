@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0004_audit_hash_chain"
 down_revision = "0003_task_resolutions"
@@ -17,10 +17,10 @@ depends_on = None
 def _hash(row, previous):
     created = row["created_at"]
     if isinstance(created, str):
-        created = datetime.fromisoformat(created.replace("Z", "+00:00"))
+        created = datetime.fromisoformat(created.replace("Z", "+00:00"))  # noqa: FURB162 Python 3.10 lacks fromisoformat Z support.
     if created.tzinfo is None:
-        created = created.replace(tzinfo=timezone.utc)
-    created = created.astimezone(timezone.utc).isoformat(timespec="microseconds")
+        created = created.replace(tzinfo=UTC)
+    created = created.astimezone(UTC).isoformat(timespec="microseconds")
     material = {"id": row["id"], "role": row["role"], "action": row["action"],
                 "entity": row["entity"], "entityId": row["entity_id"],
                 "changes": row["changes"] or {}, "createdAt": created,

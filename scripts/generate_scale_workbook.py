@@ -11,7 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from import_tools import IMPORT_SCHEMA, _serialize_xlsx
 
-
 ANIMAL_COUNT = 2_255
 EVENT_COUNTS = {
     "Контрольные дойки": 19_000,

@@ -1,14 +1,23 @@
 """Relational SQLAlchemy models for BoviID's operational data."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class Base(DeclarativeBase):
@@ -24,9 +33,9 @@ class ImportBatch(Base):
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     report: Mapped[dict] = mapped_column(JSON, default=dict)
     snapshot: Mapped[dict] = mapped_column(JSON)
-    animals: Mapped[list["AnimalEntity"]] = relationship(back_populates="import_batch", cascade="all, delete-orphan")
-    events: Mapped[list["AnimalEvent"]] = relationship(back_populates="import_batch", cascade="all, delete-orphan")
-    source_rows: Mapped[list["ImportSourceRow"]] = relationship(back_populates="import_batch", cascade="all, delete-orphan")
+    animals: Mapped[list[AnimalEntity]] = relationship(back_populates="import_batch", cascade="all, delete-orphan")
+    events: Mapped[list[AnimalEvent]] = relationship(back_populates="import_batch", cascade="all, delete-orphan")
+    source_rows: Mapped[list[ImportSourceRow]] = relationship(back_populates="import_batch", cascade="all, delete-orphan")
 
 
 class AnimalEntity(Base):
@@ -49,7 +58,7 @@ class AnimalEntity(Base):
     import_batch_id: Mapped[int | None] = mapped_column(ForeignKey("import_batches.id", ondelete="CASCADE"), nullable=True, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
     import_batch: Mapped[ImportBatch | None] = relationship(back_populates="animals")
-    inventory_periods: Mapped[list["InventoryAssignment"]] = relationship(back_populates="animal", cascade="all, delete-orphan")
+    inventory_periods: Mapped[list[InventoryAssignment]] = relationship(back_populates="animal", cascade="all, delete-orphan")
 
 
 class InventoryAssignment(Base):

@@ -4,15 +4,15 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import io
+import math
 import re
 import unicodedata
+import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter, OrderedDict, defaultdict
 from functools import lru_cache
 from threading import Lock
 from typing import Any
-
-import xml.etree.ElementTree as ET
 
 MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 DOC_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -254,7 +254,7 @@ def parse_csv(payload: bytes, filename: str) -> dict:
         rows.append(item)
     if not rows and not reader.fieldnames:
         raise ValueError("CSV-файл пустой или в нём нет заголовков")
-    sheet_name = "Реестр" if _col(rows[0], ["Инв. №", "Инв №", "Inventory ID", "Animal ID"]) else "Реестр"
+    sheet_name = "Реестр"
     return {"fileName": filename, "sheets": {sheet_name: {"headers": reader.fieldnames or [], "rows": rows}}}
 
 
@@ -324,7 +324,7 @@ def analyze_book(book: dict) -> dict:
             variant_counts["Группа"][text(group_raw)] += 1
 
     inv_collisions = []
-    for inv_key, candidates in index_by_inv.items():
+    for candidates in index_by_inv.values():
         distinct = {(a["inj"], key_text(a["birthOriginal"]), key_text(a["name"])) for a in candidates}
         if len(candidates) > 1 and len(distinct) > 1:
             inv_collisions.append({"inventory": candidates[0]["id"], "animals": [{"inj": a["inj"] or a["injOriginal"], "name": a["name"], "birth": a["birth"], "row": a["sourceRow"]} for a in candidates]})
@@ -565,6 +565,6 @@ def _number(value: Any) -> float | None:
         return None
     try:
         result = float(str(value).strip().replace(",", "."))
-        return result if result == result and abs(result) != float("inf") else None
+        return result if math.isfinite(result) else None
     except (ValueError, TypeError):
         return None

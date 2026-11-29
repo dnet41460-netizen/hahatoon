@@ -1,32 +1,41 @@
 """Loopback-only HTTP API and static server for the BoviID hackathon MVP."""
 from __future__ import annotations
 
-import json
-import hashlib
 import gzip
-import mimetypes
-import re
-import uuid
-import secrets
+import hashlib
 import hmac
-import os
 import html
+import json
+import os
+import re
+import secrets
 import time
+import uuid
 from collections import defaultdict, deque
-from threading import Lock
-from io import BytesIO
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta
 from datetime import date as calendar_date
-from datetime import timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
+from threading import Lock
 from urllib.parse import parse_qs, unquote, urlparse
 
-from domain import analyze_book, canonical_inj, normalize_date, parse_csv, parse_xlsx
-from import_tools import analyze_preview, apply_mapping, export_xlsx, mapping_preview, template_xlsx
 from demo_data import demo_result
+from domain import analyze_book, canonical_inj, normalize_date, parse_csv, parse_xlsx
+from import_tools import (
+    analyze_preview,
+    apply_mapping,
+    export_xlsx,
+    mapping_preview,
+    template_xlsx,
+)
+from reproduction import (
+    fit_wood_curve,
+    lactation_deviation,
+    reproduction_analytics,
+    split_lactations,
+)
 from storage import Store
-from reproduction import fit_wood_curve, lactation_deviation, reproduction_analytics, split_lactations
 
 ROOT = Path(__file__).resolve().parent
 STORE = Store()
@@ -156,7 +165,7 @@ class Handler(SimpleHTTPRequestHandler):
                     animal_count = STORE.count_animals()
                 self.send_json(200, {"status": "ok", "service": "BoviID", "version": BUILD_VERSION,
                                      "database": "available", "animals": animal_count})
-            except Exception:
+            except Exception:  # noqa: BLE001 - Database driver failures must produce a health 503.
                 self.send_json(503, {"status": "error", "service": "BoviID", "version": BUILD_VERSION,
                                      "database": "unavailable"})
         elif path == "/api/config":
@@ -323,7 +332,7 @@ class Handler(SimpleHTTPRequestHandler):
         labels = {"inj": "\u0418\u041d\u0416", "breed": "\u041f\u043e\u0440\u043e\u0434\u0430", "birth": "\u0414\u0430\u0442\u0430 \u0440\u043e\u0436\u0434\u0435\u043d\u0438\u044f", "mother": "\u041c\u0430\u0442\u044c", "father": "\u041e\u0442\u0435\u0446", "status": "\u0421\u0442\u0430\u0442\u0443\u0441"}
         rows = "".join(f"<dt>{labels[key]}</dt><dd>{esc(data[key]) or '—'}</dd>" for key in labels)
         title = "\u041f\u0443\u0431\u043b\u0438\u0447\u043d\u0430\u044f \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u043f\u0430\u0441\u043f\u043e\u0440\u0442\u0430 \u041a\u0420\u0421"
-        document = f"<!doctype html><html lang='ru'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>{title}</title><style>body{{font:16px system-ui,sans-serif;background:#f4f7f2;color:#263b2d;margin:0;padding:24px}}main{{max-width:680px;margin:auto;background:white;padding:28px;border:1px solid #e1e9df;border-radius:16px}}h1{{font-size:24px}}dl{{display:grid;grid-template-columns:1fr 2fr;gap:12px}}dt{{color:#68796d}}dd{{margin:0;font-weight:600}}li{{margin:8px 0}}small{{color:#69786d;overflow-wrap:anywhere}}@media(max-width:500px){{body{{padding:10px}}main{{padding:18px}}dl{{grid-template-columns:1fr;gap:4px}}dd{{margin-bottom:12px}}}}</style><main><h1>{title}</h1><dl>{rows}</dl><h2>\u0412\u0430\u043a\u0446\u0438\u043d\u0430\u0446\u0438\u0438</h2><ul>{vaccine_rows or '<li>—</li>'}</ul><h2>\u0425\u044d\u0448-\u043e\u0442\u043f\u0435\u0447\u0430\u0442\u043e\u043a \u043f\u0430\u0441\u043f\u043e\u0440\u0442\u0430</h2><small>{data['fingerprint']}</small></main></html>".encode("utf-8")
+        document = f"<!doctype html><html lang='ru'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>{title}</title><style>body{{font:16px system-ui,sans-serif;background:#f4f7f2;color:#263b2d;margin:0;padding:24px}}main{{max-width:680px;margin:auto;background:white;padding:28px;border:1px solid #e1e9df;border-radius:16px}}h1{{font-size:24px}}dl{{display:grid;grid-template-columns:1fr 2fr;gap:12px}}dt{{color:#68796d}}dd{{margin:0;font-weight:600}}li{{margin:8px 0}}small{{color:#69786d;overflow-wrap:anywhere}}@media(max-width:500px){{body{{padding:10px}}main{{padding:18px}}dl{{grid-template-columns:1fr;gap:4px}}dd{{margin-bottom:12px}}}}</style><main><h1>{title}</h1><dl>{rows}</dl><h2>\u0412\u0430\u043a\u0446\u0438\u043d\u0430\u0446\u0438\u0438</h2><ul>{vaccine_rows or '<li>—</li>'}</ul><h2>\u0425\u044d\u0448-\u043e\u0442\u043f\u0435\u0447\u0430\u0442\u043e\u043a \u043f\u0430\u0441\u043f\u043e\u0440\u0442\u0430</h2><small>{data['fingerprint']}</small></main></html>".encode()
         self.send_bytes(200, document, "text/html; charset=utf-8")
 
     def handle_public_qr(self, token: str):
@@ -424,7 +433,7 @@ class Handler(SimpleHTTPRequestHandler):
         # The standard-library email parser handles multipart boundaries and quoted filenames.
         from email import policy
         from email.parser import BytesParser
-        envelope = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + body
+        envelope = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode() + body
         try:
             message = BytesParser(policy=policy.default).parsebytes(envelope)
             upload = next((part for part in message.iter_parts() if part.get_filename()), None)
@@ -453,7 +462,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(200, client_state(merge_persisted_state(result)))
         except (ValueError, KeyError, OSError) as exc:
             self.send_json(422, {"error": str(exc) or "Не удалось разобрать файл"})
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - Malformed workbook errors must not crash the server.
             print(f"[BoviID] Ошибка импорта: {type(exc).__name__}: {exc}")
             self.send_json(500, {"error": "Не удалось обработать книгу. Проверьте формат и повторите импорт."})
 
@@ -467,7 +476,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         from email import policy
         from email.parser import BytesParser
-        envelope = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + self.rfile.read(length)
+        envelope = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode() + self.rfile.read(length)
         try:
             message = BytesParser(policy=policy.default).parsebytes(envelope)
             upload = next((part for part in message.iter_parts() if part.get_filename()), None)
@@ -775,7 +784,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         token = secrets.token_urlsafe(32)
         token_hash = session_hash(token)
-        expires_at = datetime.now(timezone.utc) + timedelta(seconds=SESSION_SECONDS)
+        expires_at = datetime.now(UTC) + timedelta(seconds=SESSION_SECONDS)
         if not STORE.replace_session(old_hash, user.id, token_hash, expires_at):
             self.send_json(401, {"error": "\u0421\u0435\u0441\u0441\u0438\u044f \u0437\u0430\u0432\u0435\u0440\u0448\u0438\u043b\u0430\u0441\u044c. \u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0441\u043d\u043e\u0432\u0430"})
             return
@@ -854,9 +863,9 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             value = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(value, dict):
-                raise ValueError
+                raise TypeError
             return value
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
             self.send_json(400, {"error": "Некорректный JSON"})
             return None
 

@@ -1,4 +1,9 @@
-import importlib.util, pathlib, re, sys, collections
+import collections
+import importlib.util
+import pathlib
+import re
+import sys
+
 spec = importlib.util.spec_from_file_location('boviid_server', 'server.py')
 mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
 p=pathlib.Path(sys.argv[1]); book=mod.read_workbook(p.read_bytes(),p.name)['sheets']

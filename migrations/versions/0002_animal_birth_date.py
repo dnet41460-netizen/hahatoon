@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import json
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0002_animal_birth_date"
 down_revision = "0001_relational_core"

@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from datetime import date, timedelta
-from typing import Iterable
+from itertools import pairwise
 
 
 def _date(value: object) -> date | None:
@@ -31,7 +32,7 @@ def reproduction_analytics(animals: list[dict], today: date, days: int | None, s
         history = animal.get("history") or []
         calvings = sorted({_date(item.get("date")) for item in history if item.get("type") == "calving" and _date(item.get("date"))})
         services = sorted((item for item in history if item.get("type") == "insemination" and _date(item.get("date"))), key=lambda item: _date(item.get("date")))
-        for previous, following in zip(calvings, calvings[1:]):
+        for previous, following in pairwise(calvings):
             interval = (following - previous).days
             if interval > 0 and (not start or following >= start) and following <= today:
                 intervals.append(interval)

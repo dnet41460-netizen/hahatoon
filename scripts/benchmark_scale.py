@@ -10,8 +10,8 @@ import sys
 import tempfile
 import time
 import urllib.request
-from urllib.parse import quote
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -49,7 +49,7 @@ def main() -> None:
                 try:
                     request(urllib.request.build_opener(), base + "/health", timeout=2)
                     break
-                except Exception:
+                except OSError:
                     time.sleep(0.5)
             else:
                 raise TimeoutError("Local BoviID server did not start")

@@ -8,9 +8,9 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
-import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from domain import EXPECTED_SHEETS, canonical_inj, key_text, parse_xlsx, text
 
