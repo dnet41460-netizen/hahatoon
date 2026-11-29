@@ -242,6 +242,8 @@ class ApiTests(unittest.TestCase):
         server.seed_demo_accounts(server.STORE)
         self.active_user = None
         self.session_cookie = ""
+        server.FULL_DEMO_CACHE = None
+        server.FULL_DEMO_CONTENT_HASH = ""
 
     def tearDown(self):
         server.STORE.close()
@@ -374,6 +376,25 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(len(store.task_resolutions()), 2)
         finally:
             store.close()
+
+    def test_missing_registry_date_stays_blank_and_operator_can_complete_task(self):
+        result = domain.analyze_book(domain.parse_xlsx(minimal_xlsx(), "dates.xlsx"))
+        animal = result["animals"][0]
+        self.assertEqual(domain.normalize_date(43935)["value"], "2020-04-14")
+        self.assertEqual(animal["birth"], "2022-04-23")
+        self.assertEqual(animal["arrivalDate"], "")
+        self.assertEqual(result["diagnostics"]["summary"]["missingRegistryDates"], 1)
+        server.STORE.save_import(result)
+
+        denied, _ = self.call("PUT", f"/api/animals/{quote(animal['uid'], safe='')}/registry-dates",
+                              {"arrivalDate": "2020-03-14"}, role=server.ROLE_KEYS["manager"])
+        self.assertEqual(denied, 403)
+        updated, response = self.call("PUT", f"/api/animals/{quote(animal['uid'], safe='')}/registry-dates",
+                                      {"arrivalDate": "2020-03-14"}, role=server.ROLE_KEYS["operator"])
+        self.assertEqual(updated, 200)
+        self.assertEqual(response["state"]["animals"][0]["arrivalDate"], "2020-03-14")
+        self.assertEqual(response["state"]["diagnostics"]["summary"]["missingRegistryDates"], 0)
+        self.assertEqual(response["taskResolutions"][0]["role"], server.ROLE_KEYS["operator"])
 
     def test_demo_roles_events_edit_audit_and_exit_check(self):
         status, data = self.call("GET", "/api/demo", role=server.ROLE_KEYS["zootech"])
@@ -679,6 +700,18 @@ class ApiTests(unittest.TestCase):
         imported = server.STORE.get_import()
         self.assertEqual(len(imported["animals"]), 300)
         self.assertEqual(len(imported["sheets"]), 9)
+
+    def test_production_seeds_all_animals_from_compact_full_demo(self):
+        with patch.object(server, "ENVIRONMENT", "production"):
+            self.assertTrue(server.seed_sample_if_empty())
+        imported = server.get_import_data()
+        compact = server.STORE.get_import()
+        self.assertEqual(len(imported["animals"]), 2255)
+        self.assertEqual(sum(len(animal["history"]) for animal in imported["animals"]), 75984)
+        self.assertEqual(imported["diagnostics"]["summary"]["missingRegistryDates"], 1794)
+        self.assertEqual(sum(len(sheet["rows"]) for sheet in compact["sheets"].values()), 0)
+        self.assertEqual(len(compact["animals"]), 2255)
+        self.assertEqual(server.STORE.count_animals(), 2255)
 
 
 if __name__ == "__main__":

@@ -30,6 +30,7 @@ def build(source: Path, output: Path, count: int = 300) -> dict:
     if not registry_rows:
         raise ValueError("В книге не найден лист «Реестр» с животными")
     selected = registry_rows[:count]
+    includes_full_registry = len(selected) == len(registry_rows)
 
     inventory_map: dict[str, str] = {}
     tag_map: dict[str, str] = {}
@@ -80,7 +81,10 @@ def build(source: Path, output: Path, count: int = 300) -> dict:
         if normalized in tag_map:
             replacement = tag_map[normalized]
         else:
-            replacement = external_tag.setdefault(normalized, f"KZT{len(external_tag)+1:09d}")
+            # Keep out-of-registry tags visibly non-linkable; assigning another
+            # KZT sequence could accidentally collide with a real anonymized cow.
+            replacement = external_tag.setdefault(normalized, f"EXT{len(external_tag)+1:09d}")
+            return replacement
         digits = "".join(char for char in replacement if char.isdigit())
         anonymized = replace_digits(raw, digits)
         if status == "requires_review":
@@ -94,6 +98,8 @@ def build(source: Path, output: Path, count: int = 300) -> dict:
         return name_map.get(key_text(raw), "Животное вне выборки")
 
     def is_related(sheet: str, row: dict) -> bool:
+        if includes_full_registry:
+            return True
         if sheet == "Быки":
             return True
         if sheet == "Реестр":
@@ -131,6 +137,13 @@ def build(source: Path, output: Path, count: int = 300) -> dict:
                     if bull_key:
                         bulls.setdefault(bull_key, f"Бык-{len(bulls)+1:03d}")
                         row[header] = bulls[bull_key]
+                elif sheet_name == "Ветжурнал" and header == "Животное":
+                    leading = re.match(r"^(\s*\d{3,})(.*)$", text(value))
+                    if leading:
+                        suffix = anonymize_name(leading.group(2).strip()) if leading.group(2).strip() else ""
+                        row[header] = anonymize_inventory(leading.group(1)) + (" " + suffix if suffix else "")
+                    else:
+                        row[header] = anonymize_name(value)
                 elif header in ("Кличка", "Животное", "Мать", "Отец", "Имя", "Name"):
                     row[header] = anonymize_name(value)
                 elif header in ("Бык", "Bull"):
@@ -153,7 +166,7 @@ def build(source: Path, output: Path, count: int = 300) -> dict:
             rows.append(row)
         result_sheets[sheet_name] = {"headers": sheet.get("headers", []), "rows": rows}
 
-    workbook = {"fileName": "Обезличенная выборка · около 300 животных", "sheets": result_sheets,
+    workbook = {"fileName": f"Обезличенная выборка · {len(result_sheets['Реестр']['rows'])} животных", "sheets": result_sheets,
                 "metadata": {"anonymized": True, "animalCount": len(result_sheets["Реестр"]["rows"]), "sourceWorkbookIncluded": False}}
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(workbook, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

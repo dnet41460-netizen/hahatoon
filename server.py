@@ -1,6 +1,7 @@
 """Loopback-only HTTP API and static server for the BoviID hackathon MVP."""
 from __future__ import annotations
 
+import copy
 import gzip
 import hashlib
 import hmac
@@ -54,6 +55,8 @@ def local_secret_key() -> str:
 SECRET_KEY = os.environ.get("BOVIID_SECRET_KEY") or local_secret_key()
 BUILD_VERSION = os.environ.get("BOVIID_BUILD_VERSION") or os.environ.get("RENDER_GIT_COMMIT", "dev")
 COOKIE_SECURE = ENVIRONMENT == "production" or os.environ.get("BOVIID_COOKIE_SECURE", "0").strip() == "1"
+FULL_DEMO_CACHE: dict | None = None
+FULL_DEMO_CONTENT_HASH = ""
 PUBLIC_HITS: dict[str, deque] = defaultdict(deque)
 LOGIN_FAILURES: dict[str, deque] = defaultdict(deque)
 LOGIN_FAILURE_LOCK = Lock()
@@ -145,7 +148,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not self.current_user():
                 self.send_json(401, {"error": "Войдите в систему"})
                 return
-            snapshot = STORE.get_import() or {}
+            snapshot = get_import_data() or {}
             body = export_xlsx(snapshot, current_animals(), STORE.records())
             self.send_download(200, body, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "boviid-export.xlsx")
             return
@@ -215,16 +218,18 @@ class Handler(SimpleHTTPRequestHandler):
             if not self.current_user():
                 self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
                 return
-            result = demo_result()
+            full_demo_active = (FULL_DEMO_CACHE is not None and
+                                STORE.import_report().get("contentHash") == FULL_DEMO_CONTENT_HASH)
+            result = get_import_data() if full_demo_active else demo_result()
             result["isDemo"] = True
-            if STORE.save_import(result):
+            if not full_demo_active and STORE.save_import(result):
                 STORE.clear_links()
             self.send_json(200, client_state(merge_persisted_state(result)))
         elif path == "/api/state":
             if not self.current_user():
                 self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
                 return
-            imported = STORE.get_import()
+            imported = get_import_data()
             self.send_json(200, client_state(merge_persisted_state(imported or {})))
         elif path.startswith("/api/animals/") and path.endswith("/history"):
             user = self.current_user()
@@ -232,7 +237,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(401, {"error": "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0438\u0441\u0442\u0435\u043c\u0443"})
                 return
             uid = unquote(path[len("/api/animals/"):-len("/history")].strip("/"))
-            animal = STORE.animal(uid)
+            animal = next((item for item in current_animals() if item.get("uid") == uid), None) or STORE.animal(uid)
             if not animal:
                 self.send_json(404, {"error": "\u0416\u0438\u0432\u043e\u0442\u043d\u043e\u0435 \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u043e"})
                 return
@@ -391,7 +396,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(403, {"error": "Руководитель может только просматривать данные"})
             elif STORE.rollback_import():
                 STORE.clear_links()
-                self.send_json(200, client_state(merge_persisted_state(STORE.get_import() or {})))
+                self.send_json(200, client_state(merge_persisted_state(get_import_data() or {})))
             else:
                 self.send_json(409, {"error": "Предыдущий импорт отсутствует"})
         elif path == "/api/animals":
@@ -413,8 +418,11 @@ class Handler(SimpleHTTPRequestHandler):
         if not self.check_same_origin():
             return
         path = urlparse(self.path).path
+        date_match = re.fullmatch(r"/api/animals/(.+)/registry-dates", path)
         match = re.fullmatch(r"/api/animals/(.+)", path)
-        if match:
+        if date_match:
+            self.handle_update_registry_dates(unquote(date_match.group(1)))
+        elif match:
             self.handle_update_animal(unquote(match.group(1)))
         elif re.fullmatch(r"/api/records/\d+", path):
             self.handle_update_record(int(path.rsplit("/", 1)[1]))
@@ -547,6 +555,54 @@ class Handler(SimpleHTTPRequestHandler):
         audit = STORE.save_animal(merged, role, "update", changes)
         self.send_json(200, {"animal": merged, "audit": audit})
 
+    def handle_update_registry_dates(self, uid: str):
+        role = self.demo_role()
+        if role != ROLE_KEYS["operator"]:
+            self.send_json(403, {"error": "Даты паспорта по этой задаче может уточнить только оператор"})
+            return
+        body = self.read_json()
+        if body is None:
+            return
+        if not body or set(body) - {"birth", "arrivalDate"}:
+            self.send_json(422, {"error": "Передайте только дату рождения и/или дату поступления"})
+            return
+        imported = get_import_data() or {}
+        animal = next((item for item in current_animals(imported) if item.get("uid") == uid), None)
+        if not animal:
+            self.send_json(404, {"error": "Карточка животного не найдена"})
+            return
+        finding = next((item for item in imported.get("diagnostics", {}).get("missingRegistryDates", [])
+                        if item.get("uid") == uid), None)
+        if not finding:
+            self.send_json(409, {"error": "Для этого паспорта нет открытой задачи по датам"})
+            return
+        labels = {"birth": "Дата рождения", "arrivalDate": "Дата поступления"}
+        for field, value in body.items():
+            parsed = normalize_date(value)
+            if parsed["status"] != "ok" or not parsed["value"]:
+                self.send_json(422, {"error": f"Укажите корректную дату: {labels[field]}"})
+                return
+            if parsed["value"] > calendar_date.today().isoformat():
+                self.send_json(422, {"error": f"Дата не может быть в будущем: {labels[field]}"})
+                return
+            animal[field] = parsed["value"]
+            animal[field + "Status"] = "ok"
+        if any(not animal.get(field) for field in finding.get("fields", [])):
+            self.send_json(422, {"error": "Заполните все даты этой задачи или сверьте их с исходным документом"})
+            return
+        audit = STORE.save_animal(animal, role, "update_registry_dates",
+                                  {field: {"after": animal.get(field)} for field in body})
+        report = STORE.import_report()
+        source_row = int(finding.get("row") or 0)
+        if source_row and report.get("batchId"):
+            task_key = json.dumps([report["batchId"], "registry", "Реестр", source_row],
+                                  ensure_ascii=False, separators=(",", ":"))
+            STORE.resolve_task(task_key, report["batchId"], "registry", "Реестр", source_row,
+                               "Даты паспорта заполнены оператором", role)
+        updated_state = client_state(merge_persisted_state(imported))
+        self.send_json(200, {"state": updated_state, "audit": audit,
+                             "taskResolutions": STORE.task_resolutions(report.get("batchId"))})
+
     def handle_create_event(self):
         role = self.demo_role()
         body = self.read_json()
@@ -657,7 +713,7 @@ class Handler(SimpleHTTPRequestHandler):
                 continue
         last_vaccine = max(vaccine_dates, default=None)
         vaccination_current = bool(last_vaccine and last_vaccine <= today and (today - last_vaccine).days <= validity_days)
-        imported = STORE.get_import() or {}
+        imported = get_import_data() or {}
         incomplete_uids = set(imported.get("diagnostics", {}).get("incompleteAnimals", []))
         batch_id = STORE.import_report().get("batchId")
         resolved = {item["taskKey"] for item in STORE.task_resolutions(batch_id)}
@@ -696,7 +752,7 @@ class Handler(SimpleHTTPRequestHandler):
         if body is None:
             return
         sheet, source_row, uid = str(body.get("sheet", "")), body.get("row"), str(body.get("uid", ""))
-        imported = STORE.get_import()
+        imported = get_import_data()
         diagnostic_rows = imported.get("diagnostics", {}).get("vetAmbiguous", []) if imported else []
         match = next((x for x in diagnostic_rows if str(x.get("row")) == str(source_row) and x.get("sheet") == sheet), None)
         if not match or uid not in {x.get("uid") for x in match.get("candidates", [])}:
@@ -819,7 +875,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         report = STORE.import_report()
         batch_id = report.get("batchId")
-        imported = STORE.get_import() or {}
+        imported = get_import_data() or {}
         diagnostics = imported.get("diagnostics", {})
         diagnostic_key = {"insemination": "missingUltrasound", "movement": "unlinkedMovements",
                           "exit": "unlinkedExits", "vet": "vetAmbiguous",
@@ -906,7 +962,7 @@ def safe_value(value):
 
 
 def validate_animal(value: dict) -> tuple[dict, str | None]:
-    animal = {key: safe_value(value.get(key, "")) for key in ("id", "injOriginal", "name", "sex", "breed", "breedOriginal", "birth", "birthOriginal", "mother", "father", "origin", "group", "groupOriginal", "status", "note")}
+    animal = {key: safe_value(value.get(key, "")) for key in ("id", "injOriginal", "name", "sex", "breed", "breedOriginal", "birth", "birthOriginal", "arrivalDate", "arrivalDateOriginal", "mother", "father", "origin", "group", "groupOriginal", "status", "note")}
     animal["id"] = animal["id"].removesuffix(".0")
     animal["name"] = animal["name"][:100]
     if not animal["id"]:
@@ -924,6 +980,11 @@ def validate_animal(value: dict) -> tuple[dict, str | None]:
     if date["value"]:
         animal["birth"] = date["value"]
     animal["birthStatus"] = date["status"]
+    arrival = normalize_date(animal["arrivalDate"])
+    if animal["arrivalDate"] and arrival["status"] not in ("ok", "review"):
+        return {}, "Проверьте дату поступления"
+    animal["arrivalDate"] = arrival["value"] or ""
+    animal["arrivalDateStatus"] = arrival["status"]
     animal["uid"] = str(value.get("uid") or "")
     animal["history"] = value.get("history", []) if isinstance(value.get("history", []), list) else []
     animal["milkRecords"] = value.get("milkRecords", []) if isinstance(value.get("milkRecords", []), list) else []
@@ -937,7 +998,7 @@ def validate_animal(value: dict) -> tuple[dict, str | None]:
 
 def current_animals(imported: dict | None = None) -> list[dict]:
     if imported is None:
-        imported = STORE.get_import()
+        imported = get_import_data()
     base = list(imported.get("animals", [])) if imported else []
     overrides = STORE.animal_overrides()
     found = {a.get("uid") for a in base}
@@ -1032,6 +1093,15 @@ def merge_persisted_state(imported: dict) -> dict:
     diagnostics.setdefault("summary", {})["ambiguousVetLinks"] = len(unresolved_rows)
     diagnostics["summary"]["resolvedVetLinks"] = len(resolved_rows)
     diagnostics["summary"]["unresolvedVetLinks"] = len(unresolved_rows)
+    date_gaps = []
+    for animal in animals:
+        fields = [field for field in ("birth", "arrivalDate") if not animal.get(field)]
+        if fields:
+            date_gaps.append({"uid": animal.get("uid"), "sheet": "Реестр", "row": animal.get("sourceRow"),
+                              "inventory": animal.get("id"), "name": animal.get("name"), "fields": fields,
+                              "type": "missing_registry_dates"})
+    diagnostics["missingRegistryDates"] = date_gaps
+    diagnostics.setdefault("summary", {})["missingRegistryDates"] = len(date_gaps)
     active = [a for a in animals if str(a.get("status") or "").strip().casefold() == "в стаде"]
     groups = {}
     for animal in active:
@@ -1121,7 +1191,7 @@ def client_state(value: dict) -> dict:
     data["sheets"] = {name: {"headers": sheet.get("headers", []), "rows": []} for name, sheet in sheets.items()}
     diagnostics = data.get("diagnostics", {})
     for key, rows in list(diagnostics.items()):
-        if isinstance(rows, list) and key not in {"summary"} and len(rows) > 1000:
+        if isinstance(rows, list) and key not in {"summary", "missingRegistryDates"} and len(rows) > 1000:
             diagnostics.setdefault("resultCounts", {})[key] = len(rows)
             diagnostics[key] = rows[:1000]
     return data
@@ -1147,21 +1217,55 @@ def main():
 
 
 def seed_sample_if_empty():
-    if STORE.get_import():
+    global FULL_DEMO_CACHE, FULL_DEMO_CONTENT_HASH
+    existing = STORE.get_import()
+    full_sample_path = ROOT / "data" / "sample" / "full_workbook.json.gz"
+    use_full_sample = ENVIRONMENT == "production" and full_sample_path.exists()
+    if existing and (not use_full_sample or not existing.get("isDemo")):
         return False
-    sample_path = ROOT / "data" / "sample" / "workbook.json"
+    sample_path = full_sample_path if use_full_sample else ROOT / "data" / "sample" / "workbook.json"
     if not sample_path.exists():
         print("BoviID sample data is missing; import an Excel workbook to continue.")
         return False
-    with sample_path.open("r", encoding="utf-8") as stream:
-        book = json.load(stream)
+    if sample_path.suffix == ".gz":
+        with gzip.open(sample_path, "rt", encoding="utf-8") as stream:
+            book = json.load(stream)
+    else:
+        with sample_path.open("r", encoding="utf-8") as stream:
+            book = json.load(stream)
     result = analyze_book(book)
     result["isDemo"] = True
     result["fileName"] = book.get("fileName", "Обезличенная демонстрационная выборка")
-    created = STORE.save_import(result, hashlib.sha256(sample_path.read_bytes()).hexdigest())
+    content_hash = hashlib.sha256(sample_path.read_bytes()).hexdigest()
+    if use_full_sample:
+        # The bundled, read-only demo workbook is the canonical source. Keep
+        # timelines and raw rows in memory from the compressed artifact; persist
+        # only the searchable registry/index and a tiny import snapshot. This
+        # avoids duplicating ~76k events and source rows in Render's small disk.
+        compact = {**result,
+                   "animals": [{**animal, "history": [], "milkRecords": []}
+                               for animal in result.get("animals", [])],
+                   "sheets": {name: {"headers": sheet.get("headers", []), "rows": []}
+                              for name, sheet in result.get("sheets", {}).items()},
+                   "diagnostics": {"summary": result.get("diagnostics", {}).get("summary", {}),
+                                   "sheets": result.get("diagnostics", {}).get("sheets", {})}}
+        created = STORE.save_import(compact, content_hash)
+        FULL_DEMO_CACHE = result
+        FULL_DEMO_CONTENT_HASH = content_hash
+    else:
+        created = STORE.save_import(result, content_hash)
     if created:
-        print(f"Loaded anonymized demo sample: {len(result.get('animals', []))} animals.")
+        print(f"Loaded {'full' if use_full_sample else 'anonymized'} demo sample: {len(result.get('animals', []))} animals.")
     return created
+
+
+def get_import_data() -> dict | None:
+    """Return the active import, using the bundled full demo as its canonical source."""
+    if FULL_DEMO_CACHE is not None:
+        active_hash = STORE.import_report().get("contentHash")
+        if active_hash == FULL_DEMO_CONTENT_HASH:
+            return copy.deepcopy(FULL_DEMO_CACHE)
+    return STORE.get_import()
 
 
 if __name__ == "__main__":

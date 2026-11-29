@@ -295,6 +295,8 @@ def analyze_book(book: dict) -> dict:
         inj, inj_status = canonical_inj(inj_original)
         birth_raw = _col(row, ["Дата рождения", "Дата рожд.", "Birth date"])
         birth = normalize_date(birth_raw)
+        arrival_raw = _col(row, ["Дата поступления", "Дата прихода", "Дата прибытия", "Arrival date", "Date received"])
+        arrival = normalize_date(arrival_raw)
         name = text(_col(row, ["Кличка", "Имя", "Name"]))
         breed_raw = _col(row, ["Порода", "Breed"])
         group_raw = _col(row, ["Группа", "Group"])
@@ -303,7 +305,8 @@ def analyze_book(book: dict) -> dict:
         animal = {
             "uid": "", "id": inv, "inventoryOriginal": text(inv_original), "inj": inj, "injOriginal": text(inj_original), "injStatus": inj_status,
             "name": name, "sex": text(_col(row, ["Пол", "Sex"])), "breed": breed, "breedOriginal": text(breed_raw),
-            "birth": birth["value"] or text(birth_raw), "birthOriginal": text(birth_raw), "birthStatus": birth["status"],
+            "birth": birth["value"] or "", "birthOriginal": text(birth_raw), "birthStatus": birth["status"],
+            "arrivalDate": arrival["value"] or "", "arrivalDateOriginal": text(arrival_raw), "arrivalDateStatus": arrival["status"],
             "mother": text(_col(row, ["Мать", "Mother"])), "father": text(_col(row, ["Отец", "Father"])),
             "origin": text(_col(row, ["Происхождение", "Origin"])), "group": group or "Без группы", "groupOriginal": text(group_raw),
             "status": text(_col(row, ["Статус", "Status"])) or "не указан", "note": text(_col(row, ["Примечание", "Note"])),
@@ -509,9 +512,18 @@ def analyze_book(book: dict) -> dict:
             variant_counts["Бык"][bull] += 1
             unknown_bulls.append(bull)
     incomplete = []
+    missing_registry_dates = []
     for animal in animal_rows:
         if not animal["inj"] or not animal["birth"] or not animal["breed"] or not animal["history"]:
             incomplete.append(animal["uid"])
+        missing_fields = [field for field, value, status in (
+            ("birth", animal.get("birth"), animal.get("birthStatus")),
+            ("arrivalDate", animal.get("arrivalDate"), animal.get("arrivalDateStatus")))
+            if not value or status in ("missing", "invalid")]
+        if missing_fields:
+            missing_registry_dates.append({"uid": animal["uid"], "sheet": "Реестр", "row": animal.get("sourceRow"),
+                                           "inventory": animal.get("id"), "name": animal.get("name"), "fields": missing_fields,
+                                           "type": "missing_registry_dates"})
         animal["history"].sort(key=lambda x: (x.get("date") or "", x.get("row") or 0))
 
     normalization = {"normalizedRows": sum(1 for name, sheet in sheets.items() for row in sheet["rows"] if _row_was_corrected(row)),
@@ -525,6 +537,7 @@ def analyze_book(book: dict) -> dict:
             "ambiguousVetLinks": len(vet_ambiguous), "unmatchedVetLinks": len(vet_unmatched),
             "missingUltrasound": len(semen_gaps), "calvesMissingRegistry": len(calving_gaps), "unlinkedExits": len(exit_gaps),
             "milkAnomalies": len(milk_anomalies), "historyIncomplete": len(incomplete), "unlinkedMovements": len(movement_gaps),
+            "missingRegistryDates": len(missing_registry_dates),
         },
         "dateReview": date_findings,
         "injReview": invalid_inj,
@@ -540,6 +553,7 @@ def analyze_book(book: dict) -> dict:
         "unresolvedLinks": unresolved_links,
         "unrecognizedVariants": {name: [{"value": val, "count": count} for val, count in values.most_common()] for name, values in variant_counts.items()},
         "incompleteAnimals": incomplete,
+        "missingRegistryDates": missing_registry_dates,
         "sheets": {name: len(sheet["rows"]) for name, sheet in sheets.items()},
     }
     warnings = [f"Не найден лист «{name}»" for name in EXPECTED_SHEETS if not book.get("sheets", {}).get(name)]
