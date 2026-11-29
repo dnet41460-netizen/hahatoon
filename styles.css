@@ -41,3 +41,4 @@
 @media(max-width:760px){.dataset-badge,#topRoleLabel{display:none}}
 
 .sidebar{overflow-y:auto;overscroll-behavior:contain}.sidebar-bottom{flex-shrink:0}
+@media(max-width:760px){.top-actions{transform:translateX(-3px)}button,.button,[role="button"]{min-height:44px}button.button,.button{height:auto;min-height:44px}.icon-button,.mobile-menu,.more-button,.banner-close,.modal-close,.tour-close{width:44px;min-width:44px;min-height:44px}.nav-item,.account-option,.profile-menu button{min-height:44px}.modal-close,.tour-close{display:grid;place-items:center}}
