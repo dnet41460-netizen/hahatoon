@@ -48,6 +48,9 @@ let toastTimer=null,pendingEvent=null,modalReturnFocus=null,accountReturnFocus=n
 const $=(selector,root=document)=>root.querySelector(selector);
 const $$=(selector,root=document)=>[...root.querySelectorAll(selector)];
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+let UI_TRANSLATIONS={ru_to_kk:{}};
+function applyLanguage(){let language='ru';try{language=localStorage.getItem('boviid:language')==='kk'?'kk':'ru'}catch{}document.documentElement.lang=language;const dictionary=UI_TRANSLATIONS.ru_to_kk||{},reverse=new Map(Object.entries(dictionary).map(([ru,kk])=>[kk,ru]));const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let node;while((node=walker.nextNode())){const parent=node.parentElement;if(!parent||parent.closest('script,style,input,textarea,select,code,.animal-row,.task-row,.passport-timeline,.full-activity-list,.quality-table tbody,.language-toggle'))continue;const raw=node.nodeValue,trimmed=raw.trim();if(!trimmed)continue;const source=reverse.get(trimmed)||trimmed,translated=language==='kk'?(dictionary[source]||source):source;if(source!==trimmed||translated!==trimmed)node.nodeValue=raw.replace(trimmed,translated)}for(const element of $$('[aria-label],[title],[placeholder]')){if(element.matches('.language-toggle'))continue;for(const attribute of ['aria-label','title','placeholder']){const value=element.getAttribute(attribute);if(!value)continue;const source=reverse.get(value)||value;const translated=language==='kk'?(dictionary[source]||source):source;if(source!==value||translated!==value)element.setAttribute(attribute,translated)}}$$('.language-toggle').forEach(button=>{button.textContent=language==='kk'?'РУС':'ҚАЗ';button.setAttribute('aria-label',language==='kk'?'Интерфейс тілін орысшаға ауыстыру':'Интерфейс тілін қазақшаға ауыстыру');button.title=language==='kk'?'Орыс тіліне ауыстыру':'Қазақ тіліне ауыстыру'})}
+async function loadTranslations(){try{const response=await fetch('/data/translations.json',{cache:'no-store'});if(response.ok)UI_TRANSLATIONS=await response.json()}catch(error){console.warn('Translations could not be loaded',error)}}
 const num=value=>{const parsed=Number(String(value??'').replace(',','.'));return Number.isFinite(parsed)?parsed:null};
 const fmt=value=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1}).format(value||0);
 const clean=value=>String(value??'').trim().toLocaleLowerCase('ru');
@@ -97,7 +100,7 @@ function navigate(view){
   $$('.nav-item').forEach(node=>node.classList.toggle('active',node.dataset.view===view));
   const labels={experts:'\u0414\u043b\u044f \u0436\u044e\u0440\u0438',overview:'Обзор',animals:'Животные',tasks:'Задачи',analytics:'Аналитика',quality:'Качество данных',import:'Импорт данных',activity:'Журнал действий'};
   $('#breadcrumbCurrent').textContent=labels[view]||'Обзор';$('#sidebar').classList.remove('open');
-  if(view==='animals')renderAnimals();if(view==='tasks'){renderTasks();loadReproductionAnalytics()}if(view==='analytics'){loadReproductionAnalytics()}if(view==='calendar')renderCalendar();if(view==='activity')renderActivity();if(view==='quality')renderQuality();
+  if(view==='animals')renderAnimals();if(view==='tasks'){renderTasks();loadReproductionAnalytics()}if(view==='analytics'){loadReproductionAnalytics()}if(view==='calendar')renderCalendar();if(view==='activity')renderActivity();if(view==='quality')renderQuality();applyLanguage();
 }
 function resetUserData(){state.animals=[];state.calendar=[];state.book=null;state.diagnostics=null;state.audit=[];state.records={};state.summary=null;state.taskResolutions=[];state.isDemo=false;state.page=1;state.user=null;state.role='';}
 function showLogin(message=''){resetUserData();$('.app-shell').classList.add('hidden');$('#serverWakeScreen').classList.add('hidden');$('#loginScreen').classList.remove('hidden');$('#loginError').textContent=message;}
@@ -462,6 +465,7 @@ async function loadDemo(){
 }
 
 function wire(){
+  $$('.language-toggle').forEach(button=>button.addEventListener('click',()=>{const next=document.documentElement.lang==='kk'?'ru':'kk';try{localStorage.setItem('boviid:language',next)}catch{}applyLanguage()}));
   document.body.append($('#profileMenu'));
   document.addEventListener('click',event=>{
     const resolve=event.target.closest('[data-resolve-task]');if(resolve){closeTask(resolve.dataset.resolveTask);return}
@@ -509,6 +513,6 @@ function renderCalendar(){
   $('#calendarList').innerHTML=events.length?events.map(item=>`<article class="calendar-event"><time datetime="${esc(item.date)}"><b>${esc(new Date(item.date+'T00:00:00').toLocaleDateString('ru-RU',{day:'2-digit',month:'short'}))}</b><small>${esc(new Date(item.date+'T00:00:00').toLocaleDateString('ru-RU',{weekday:'short'}))}</small></time><div><b>${esc(item.title)}</b><small>${esc(item.animal||'\u0416\u0438\u0432\u043e\u0442\u043d\u043e\u0435')} \u00b7 ${esc(item.detail)}</small></div><span class="calculated-tag">\u0420\u0430\u0441\u0447\u0451\u0442</span><button class="button button-light" data-open-uid="${esc(item.uid)}">\u041f\u0430\u0441\u043f\u043e\u0440\u0442</button></article>`).join(''):`<div class="empty-state">\u041d\u0430 \u0431\u043b\u0438\u0436\u0430\u0439\u0448\u0438\u0435 30 \u0434\u043d\u0435\u0439 \u043d\u0435\u0442 \u0440\u0430\u0441\u0447\u0451\u0442\u043d\u044b\u0445 \u0441\u043e\u0431\u044b\u0442\u0438\u0439. \u041e\u043d\u0438 \u043f\u043e\u044f\u0432\u044f\u0442\u0441\u044f \u043f\u0440\u0438 \u043d\u0430\u043b\u0438\u0447\u0438\u0438 \u0438\u0441\u0445\u043e\u0434\u043d\u044b\u0445 \u0434\u0430\u043d\u043d\u044b\u0445.</div>`;
 }
 
-function renderAll(){renderPermissions();renderDashboard();renderAnimals();renderTasks();renderCalendar();renderActivity();renderQuality();}
-function init(){wire();bootstrapAuth()}
+function renderAll(){renderPermissions();renderDashboard();renderAnimals();renderTasks();renderCalendar();renderActivity();renderQuality();applyLanguage()}
+async function init(){wire();await loadTranslations();applyLanguage();bootstrapAuth()}
 init();
