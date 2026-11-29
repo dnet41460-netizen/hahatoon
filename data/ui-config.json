@@ -1,7 +1,7 @@
 {
   "modes": {
     "full": {"label": "Полная версия", "hiddenModules": [], "hideExports": false},
-    "case": {"label": "Кейс", "hiddenModules": ["tasks", "analytics", "activity"], "hideExports": true}
+    "case": {"label": "Кейс", "hiddenModules": ["analytics", "activity"], "hideExports": true}
   },
   "walkthrough": [
     {"id": "overview", "view": "overview", "selector": "#dashboardTitle", "title": "Обзор стада", "text": "Сводные показатели собираются из загруженной книги. Откройте карточку животного, чтобы перейти к истории."},

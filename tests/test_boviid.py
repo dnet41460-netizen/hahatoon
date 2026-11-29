@@ -707,6 +707,7 @@ class ApiTests(unittest.TestCase):
         imported = server.get_import_data()
         compact = server.STORE.get_import()
         self.assertEqual(len(imported["animals"]), 2255)
+        self.assertEqual(imported["animals"][0]["name"], "Thea")
         self.assertEqual(sum(len(animal["history"]) for animal in imported["animals"]), 75984)
         self.assertEqual(imported["diagnostics"]["summary"]["missingRegistryDates"], 1794)
         self.assertEqual(sum(len(sheet["rows"]) for sheet in compact["sheets"].values()), 0)

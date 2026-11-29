@@ -95,6 +95,11 @@ def build(source: Path, output: Path, count: int = 300) -> dict:
         raw = text(value)
         if not raw:
             return raw
+        # The full case keeps livestock nicknames (e.g. Thea) for useful
+        # search and passport demos; people and registry identifiers remain
+        # pseudonymized below. The small development sample stays anonymous.
+        if includes_full_registry:
+            return raw
         return name_map.get(key_text(raw), "Животное вне выборки")
 
     def is_related(sheet: str, row: dict) -> bool:
