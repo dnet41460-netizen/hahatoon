@@ -20,3 +20,22 @@
 Это один локальный прогон; время включает накладные расходы среды Windows и SQLite, поэтому не экстраполируется на Render. Полный снимок API большой и передаётся как JSON; HTTP-сжатие не включено в байтовый подсчёт скрипта. Повторное состояние ускорено кэшированием распарсенного снимка по content hash, а длинный список задач теперь строится при открытии соответствующей страницы. Цель по импорту, первому экрану, таймлайну и повторному чтению полного состояния не достигнута; эти участки остаются оптимизационной задачей.
 
 Тестовые синтетические файлы и локальная БД не сохраняются в репозитории. Исходный файл организаторов не использовался при этом нагрузочном прогоне.
+
+
+
+## Latest rerun after lazy rendering (30 Nov 2026)
+
+Same synthetic dataset (2,255 animals, 80,000 events), Windows/SQLite/Chrome headless:
+
+| Operation | Time | Under 2 s |
+|---|---:|---|
+| Import (parse, normalize, persist, response) | 42.59 s | No |
+| Full state API, cold | 5.81 s, 2,086,664 B | No |
+| Full state API, cached | 4.32 s, 2,086,664 B | No |
+| First screen after login click | 6.47 s | No |
+| Registry, 15 visible rows | 0.14 s | Yes |
+| First animal history | 2.78 s | No |
+| Data quality | 0.44 s | Yes |
+| Calendar | 0.31 s | Yes |
+
+The frontend now renders only the active section during a state refresh. The large state API remains; further work should split compact startup summaries from paginated registry data while testing summary consistency and permissions. The speed target is not met for import, state API, first screen, or history.

@@ -62,3 +62,8 @@ python scripts/smoke_test.py http://127.0.0.1:8000
 Все изменения находятся в десяти небольших коммитах после `64fd3fa`; их можно отменять выборочно через `git revert` в отдельной ветке. Не использовать reset/force push. Перед публикацией сначала прогнать smoke против preview окружения с постоянной БД и убедиться, что импорт и миграции работают на копии данных.
 
 См. также [NIGHT_LOG.md](NIGHT_LOG.md), где сохранены подробные этапы, решения и результаты.
+
+
+### Updated scale measurement (30 Nov 2026)
+
+The latest repeated run supersedes earlier numbers: import 42.59 s; cold state API 5.81 s; first Chrome screen 6.47 s; history 2.78 s; registry 0.14 s; quality 0.44 s; calendar 0.31 s. The 2-second target remains unmet for import, state, first screen, and history. See `SCALE_BENCHMARK.md`.

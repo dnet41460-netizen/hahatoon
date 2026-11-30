@@ -107,3 +107,11 @@
 - Точечные тесты новых сценариев проходят; полный набор и Ruff запустить перед коммитом этого продолжения.
 - Начат профайл полного встроенного набора: seed 2 255 животных занял 6,34 с; `merge_persisted_state` — 0,15 с; `client_state` — 0,66 с, JSON около 2 830 KiB. В профиле `build_event_calendar` занял 0,31 с, то есть не объясняет прежние 4–7 секунд API целиком. Профиль завершился после печати цифр, но временный тестовый SQLite на Windows остался занят до завершения процесса; локальную БД проекта не затрагивал.
 - Следующий шаг: повторить нагрузочный прогон/выделить причину сетевого или DB времени полного импорта, не менять семантику счётчиков, затем полный тест, smoke и саморевью дополнений.
+
+
+### 30 Nov continuation: profiling and initial rendering
+
+- Re-ran `python scripts/benchmark_scale.py`: import 42.59 s; state API 5.81 s cold / 4.32 s cached (2,086,664 B); Chrome first screen 6.47 s; registry 0.14 s; history 2.78 s; quality 0.44 s; calendar 0.31 s. The 2 s goal is not met for import, state, first screen, or history. Synthetic data only.
+- `app.js`: do not render local sample cards before `/api/state`; apply an empty server state instead of leaving skeletons; only render active section during full refresh.
+- The Chrome scale scenario passed for dashboard, registry, history, quality, and calendar. Full suite: 47 tests passed (187 s); Ruff and diff check passed. Public smoke passed against main version 64fd3fa8d89e5690a577352874eef6787cca4482; it checks the deployed main build, not this unpublished branch.
+- Limitation: the large state JSON still transfers all 2,255 animals and diagnostics. Splitting compact startup endpoints and paginating data is a larger contract change and needs regression tests for summary consistency and permissions.
