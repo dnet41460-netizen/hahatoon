@@ -201,7 +201,11 @@ class Handler(SimpleHTTPRequestHandler):
                 rules = {}
             histories = STORE.all_animal_histories()
             animals = [{**animal, "history": histories.get(animal.get("uid"), animal.get("history", []))} for animal in current_animals()]
-            result = reproduction_analytics(animals, calendar_date.today(), days, int(rules.get("servicePeriodAlertDays", 90)))
+            result = reproduction_analytics(
+                animals, data_reference_date(get_import_data() or {}), days,
+                int(rules.get("servicePeriodAlertDays", 90)),
+                set(rules.get("servicePeriodGroups", [])) or None,
+            )
             milk_alerts = []
             for animal in animals:
                 groups = split_lactations(animal.get("milkRecords", []))

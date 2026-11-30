@@ -23,11 +23,16 @@ def _is_pregnant(result: object) -> bool:
     return any(token in value for token in positive)
 
 
-def reproduction_analytics(animals: list[dict], today: date, days: int | None, service_limit: int) -> dict:
+def reproduction_analytics(animals: list[dict], today: date, days: int | None, service_limit: int,
+                           service_groups: set[str] | None = None) -> dict:
     start = today - timedelta(days=days) if days else None
     intervals, service_periods, first_services, indexes = [], [], [], []
     latest_by_animal = {}
     alerts = []
+    excluded = {"notInHerd": 0, "noGroup": 0, "groupNotApplicable": 0, "confirmedPregnancy": 0}
+    considered = 0
+    normalize_group = lambda value: " ".join(str(value or "").casefold().replace("ё", "е").split())
+    allowed_groups = {normalize_group(item) for item in service_groups} if service_groups is not None else None
     for animal in animals:
         history = animal.get("history") or []
         calvings = sorted({_date(item.get("date")) for item in history if item.get("type") == "calving" and _date(item.get("date"))})
@@ -57,10 +62,27 @@ def reproduction_analytics(animals: list[dict], today: date, days: int | None, s
             latest_by_animal[animal.get("uid")] = _is_pregnant(latest.get("ultrasoundResult"))
         latest_calving = max(calvings, default=None)
         if latest_calving and (today - latest_calving).days >= service_limit:
-            pregnancy_after = any(_is_pregnant(item.get("ultrasoundResult")) and (_date(item.get("date")) or date.min) > latest_calving for item in services)
-            if not pregnancy_after:
-                alerts.append({"uid": animal.get("uid"), "name": animal.get("name") or animal.get("id") or "", "inventory": animal.get("id") or "",
-                               "daysSinceCalving": (today - latest_calving).days, "calvingDate": latest_calving.isoformat(), "thresholdDays": service_limit})
+            considered += 1
+            status = str(animal.get("status") or "").casefold()
+            group = normalize_group(animal.get("group"))
+            if "стад" not in status and status not in {"active", "in herd"}:
+                excluded["notInHerd"] += 1
+            elif not group or group.startswith("без групп"):
+                excluded["noGroup"] += 1
+            elif allowed_groups is not None and group not in allowed_groups:
+                excluded["groupNotApplicable"] += 1
+            else:
+                pregnancy_after = any(
+                    _is_pregnant(item.get("ultrasoundResult"))
+                    and max(_date(item.get("date")) or date.min,
+                            _date(item.get("ultrasoundDate")) or date.min) > latest_calving
+                    for item in services
+                )
+                if pregnancy_after:
+                    excluded["confirmedPregnancy"] += 1
+                else:
+                    alerts.append({"uid": animal.get("uid"), "name": animal.get("name") or animal.get("id") or "", "inventory": animal.get("id") or "",
+                                   "daysSinceCalving": (today - latest_calving).days, "calvingDate": latest_calving.isoformat(), "thresholdDays": service_limit})
     def avg(items):
         return round(sum(items) / len(items), 1) if items else None
     tested_count = len(latest_by_animal)
@@ -68,7 +90,8 @@ def reproduction_analytics(animals: list[dict], today: date, days: int | None, s
     return {"periodDays": days, "servicePeriodDays": avg(service_periods), "intercalvingDays": avg(intervals),
             "inseminationIndex": avg(indexes), "pregnancyRate": round(pregnant_count / tested_count * 100, 1) if tested_count else None,
             "pregnancyAnimals": pregnant_count, "testedAnimals": tested_count, "daysToFirstService": avg(first_services),
-            "alerts": sorted(alerts, key=lambda row: row["daysSinceCalving"], reverse=True)}
+            "alerts": sorted(alerts, key=lambda row: row["daysSinceCalving"], reverse=True),
+            "alertReviewAudit": {"considered": considered, "included": len(alerts), "excluded": excluded}}
 
 
 def fit_wood_curve(records: Iterable[dict], minimum_points: int = 4) -> dict | None:

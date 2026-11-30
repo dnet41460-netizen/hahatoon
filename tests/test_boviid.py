@@ -102,7 +102,7 @@ class StorageUrlTests(unittest.TestCase):
 
 class ReproductionTests(unittest.TestCase):
     def test_reproduction_metrics_are_derived_from_calvings_and_ultrasound(self):
-        animal = {"uid": "cow-1", "name": "Cow", "id": "1", "history": [
+        animal = {"uid": "cow-1", "name": "Cow", "id": "1", "status": "\u0412 \u0441\u0442\u0430\u0434\u0435", "group": "\u0420\u0430\u0437\u0434\u043e\u0439", "history": [
             {"type": "calving", "date": "2022-10-01"},
             {"type": "insemination", "date": "2022-10-31", "ultrasoundDate": "2022-11-20", "ultrasoundResult": "not pregnant"},
             {"type": "insemination", "date": "2022-11-30", "ultrasoundDate": "2022-12-20", "ultrasoundResult": "стельная"},
@@ -115,6 +115,20 @@ class ReproductionTests(unittest.TestCase):
         self.assertEqual(result["intercalvingDays"], 304)
         self.assertEqual(result["pregnancyRate"], 100)
         self.assertEqual(result["alerts"][0]["uid"], "cow-1")
+
+    def test_service_alerts_only_include_eligible_active_groups(self):
+        history = [{"type": "calving", "date": "2023-01-01"}]
+        animals = [
+            {"uid": "eligible", "status": "\u0412 \u0441\u0442\u0430\u0434\u0435", "group": "\u0420\u0430\u0437\u0434\u043e\u0439", "history": history},
+            {"uid": "departed", "status": "\u0412\u044b\u0431\u044b\u043b\u0430", "group": "\u0420\u0430\u0437\u0434\u043e\u0439", "history": history},
+            {"uid": "ungrouped", "status": "\u0412 \u0441\u0442\u0430\u0434\u0435", "group": "\u0411\u0435\u0437 \u0433\u0440\u0443\u043f\u043f\u044b", "history": history},
+            {"uid": "other-group", "status": "\u0412 \u0441\u0442\u0430\u0434\u0435", "group": "\u0422\u0451\u043b\u043a\u0438", "history": history},
+        ]
+        result = reproduction_analytics(animals, date(2024, 1, 1), None, 90, {"\u0420\u0430\u0437\u0434\u043e\u0439"})
+        self.assertEqual([row["uid"] for row in result["alerts"]], ["eligible"])
+        self.assertEqual(result["alertReviewAudit"]["excluded"], {
+            "notInHerd": 1, "noGroup": 1, "groupNotApplicable": 1, "confirmedPregnancy": 0,
+        })
 
     def test_wood_curve_fits_synthetic_data_and_skips_small_samples(self):
         math = __import__("math")

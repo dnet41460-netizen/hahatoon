@@ -7,5 +7,10 @@
   "dryOffDaysBeforeCalving": 60,
   "servicePeriodAlertDays": 90,
   "lactationDeviationPercent": 20,
-  "lactationDeviationLastRecords": 2
+  "lactationDeviationLastRecords": 2,
+  "servicePeriodGroups": [
+    "Раздой",
+    "Дойное 1",
+    "Дойное 2"
+  ]
 }
