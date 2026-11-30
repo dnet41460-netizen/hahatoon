@@ -94,14 +94,14 @@ def reproduction_analytics(animals: list[dict], today: date, days: int | None, s
             "alertReviewAudit": {"considered": considered, "included": len(alerts), "excluded": excluded}}
 
 
-def fit_wood_curve(records: Iterable[dict], minimum_points: int = 4) -> dict | None:
+def fit_wood_curve(records: Iterable[dict], minimum_points: int = 4, max_kg: float = 80) -> dict | None:
     points = []
     for row in records:
         try:
             dim, milk = float(row.get("dim")), float(row.get("milk"))
         except (TypeError, ValueError):
             continue
-        if dim > 0 and milk > 0 and milk < 80 and not row.get("anomaly"):
+        if dim > 0 and 0 < milk <= max_kg and not row.get("anomaly"):
             points.append((dim, milk))
     if len(points) < minimum_points or len({dim for dim, _ in points}) < minimum_points:
         return None
@@ -129,7 +129,7 @@ def fit_wood_curve(records: Iterable[dict], minimum_points: int = 4) -> dict | N
             return None
         # Preserve extreme recent declines as observations while allowing the
         # baseline curve to fit the remaining lactation history.
-        reduced = fit_wood_curve([{"dim": dim, "milk": milk} for dim, milk in sorted(points, key=lambda point: point[1])[1:]], minimum_points)
+        reduced = fit_wood_curve([{"dim": dim, "milk": milk} for dim, milk in sorted(points, key=lambda point: point[1])[1:]], minimum_points, max_kg)
         if reduced:
             reduced["points"] = [{"dim": dim, "milk": milk} for dim, milk in all_points]
         return reduced
@@ -138,7 +138,7 @@ def fit_wood_curve(records: Iterable[dict], minimum_points: int = 4) -> dict | N
     total = sum((value - mean_y) ** 2 for value in ys)
     r_squared = max(0.0, min(1.0, 1 - error / total)) if total else 1.0
     if r_squared < 0.7 and len(points) > minimum_points:
-        reduced = fit_wood_curve([{"dim": dim, "milk": milk} for dim, milk in sorted(points, key=lambda point: point[1])[1:]], minimum_points)
+        reduced = fit_wood_curve([{"dim": dim, "milk": milk} for dim, milk in sorted(points, key=lambda point: point[1])[1:]], minimum_points, max_kg)
         if reduced and reduced["rSquared"] > r_squared + 0.1:
             reduced["points"] = [{"dim": dim, "milk": milk} for dim, milk in all_points]
             reduced["fitPointCount"] = reduced.get("fitPointCount", len(points) - 1)

@@ -211,7 +211,7 @@ class Handler(SimpleHTTPRequestHandler):
                 groups = split_lactations(animal.get("milkRecords", []))
                 if not groups:
                     continue
-                fit = fit_wood_curve(groups[-1])
+                fit = fit_wood_curve(groups[-1], max_kg=float(rules.get("milkMaxKg", 80)))
                 deviation = lactation_deviation(groups[-1], fit, int(rules.get("lactationDeviationLastRecords", 2)), float(rules.get("lactationDeviationPercent", 20))) if fit else None
                 if deviation:
                     milk_alerts.append({"uid": animal.get("uid"), "name": animal.get("name") or animal.get("id") or "", "inventory": animal.get("id") or "", **deviation})
@@ -273,13 +273,14 @@ class Handler(SimpleHTTPRequestHandler):
             groups = split_lactations(animal.get("milkRecords", []))
             lactations = []
             for index, records in enumerate(groups, 1):
-                fit = fit_wood_curve(records)
+                fit = fit_wood_curve(records, max_kg=float(rules.get("milkMaxKg", 80)))
                 deviation = lactation_deviation(records, fit, int(rules.get("lactationDeviationLastRecords", 2)), float(rules.get("lactationDeviationPercent", 20))) if fit else None
                 lactations.append({"number": index, "model": fit, "deviation": deviation})
             fit = lactations[-1]["model"] if lactations else None
             deviation = lactations[-1]["deviation"] if lactations else None
             self.send_json(200, {"uid": uid, "history": history, "milkRecords": animal.get("milkRecords", []),
-                                 "lactation": fit, "lactations": lactations, "lactationDeviation": deviation})
+                                 "lactation": fit, "lactations": lactations, "lactationDeviation": deviation,
+                                 "milkLimits": {"min": float(rules.get("milkMinKg", 0)), "max": float(rules.get("milkMaxKg", 80))}})
         elif path.startswith("/api/"):
             self.send_json(404, {"error": "Маршрут API не найден"})
         else:

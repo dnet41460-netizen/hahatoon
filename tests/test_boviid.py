@@ -139,6 +139,11 @@ class ReproductionTests(unittest.TestCase):
         self.assertEqual(result["forecastDays"], 305)
         self.assertEqual(result["curve"][-1]["dim"], 305)
         self.assertIsNone(fit_wood_curve(records[:3]))
+
+    def test_wood_curve_respects_configured_milk_range_including_boundary(self):
+        records = [{"dim": day, "milk": milk} for day, milk in ((10, 20), (40, 30), (80, 40), (120, 80))]
+        self.assertIsNotNone(fit_wood_curve(records, max_kg=80))
+        self.assertIsNone(fit_wood_curve(records, max_kg=60))
         low_recent = records + [{"dim": 160, "milk": 5}, {"dim": 190, "milk": 4}]
         low_fit = fit_wood_curve(low_recent)
         self.assertIsNotNone(lactation_deviation(low_recent, low_fit, 2, 20))
@@ -730,6 +735,7 @@ class ApiTests(unittest.TestCase):
         status, history = self.call("GET", f"/api/animals/{quote(animal['uid'], safe='')}/history", role=server.ROLE_KEYS["zootech"])
         self.assertEqual(status, 200)
         self.assertTrue(any(item["model"] and item["model"]["forecastDays"] == 305 for item in history["lactations"]))
+        self.assertEqual(history["milkLimits"], {"min": 0.0, "max": 80.0})
 
     def test_state_keeps_timeline_lazy_and_loads_it_by_animal(self):
         status, data = self.call("GET", "/api/demo", role=server.ROLE_KEYS["zootech"])
