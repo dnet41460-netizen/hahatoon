@@ -1132,9 +1132,43 @@ def merge_persisted_state(imported: dict) -> dict:
                         "incompletePassports": len(animals) - complete, "passportCompletenessPercent": round(complete / len(animals) * 100) if animals else 0}}
 
 
+def latest_event_date(value: dict) -> calendar_date | None:
+    """Return the newest dated record, excluding static registry birth dates."""
+    dates: list[calendar_date] = []
+
+    def add(raw: object) -> None:
+        parsed = normalize_date(raw)
+        try:
+            dates.append(calendar_date.fromisoformat(parsed.get("value") or ""))
+        except (AttributeError, TypeError, ValueError):
+            return
+
+    for animal in value.get("animals", []):
+        for event in animal.get("history", []) or []:
+            add(event.get("date"))
+        for record in animal.get("milkRecords", []) or []:
+            add(record.get("date"))
+    for name, sheet in (value.get("sheets", {}) or {}).items():
+        if str(name).strip().casefold() in {"реестр", "быки"}:
+            continue
+        for row in (sheet or {}).get("rows", []) or []:
+            for key, raw in row.items():
+                header = str(key).strip().casefold()
+                if "дат" in header or "date" in header:
+                    add(raw)
+    return max(dates, default=None)
+
+
+def data_reference_date(value: dict, today: calendar_date | None = None) -> calendar_date:
+    """Anchor stale-data calculations to the last recorded event."""
+    current = today or calendar_date.today()
+    latest = latest_event_date(value)
+    return latest if latest and (current - latest).days > 30 else current
+
+
 def build_event_calendar(value: dict, rules: dict | None = None) -> list[dict]:
     rules = rules or {}
-    today = calendar_date.today()
+    today = data_reference_date(value)
     horizon = today + timedelta(days=30)
     start_days = max(1, int(rules.get("ultrasoundWindowStartDays", 30)))
     end_days = max(start_days, int(rules.get("ultrasoundWindowEndDays", 35)))
@@ -1190,6 +1224,9 @@ def client_state(value: dict) -> dict:
         rules = json.loads((ROOT / "data" / "rules.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         rules = {}
+    last_event = latest_event_date(data)
+    data["referenceDate"] = data_reference_date(data).isoformat()
+    data["lastEventDate"] = last_event.isoformat() if last_event else None
     data["calendar"] = build_event_calendar(data, rules)
     milk_by_date: dict[str, list[dict]] = {}
     for animal in data.get("animals", []):

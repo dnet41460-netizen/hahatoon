@@ -34,6 +34,18 @@ from storage import Store
 ROLE_USERS = {server.ROLE_KEYS[key]: key for key in ("zootech", "vet", "operator", "manager")}
 
 
+class DateReferenceTests(unittest.TestCase):
+    def test_stale_data_uses_latest_event_but_recent_data_uses_today(self):
+        stale = {"animals": [{"history": [{"date": "2026-10-15"}]}]}
+        self.assertEqual(server.data_reference_date(stale, date(2026, 11, 30)), date(2026, 10, 15))
+        recent = {"animals": [{"history": [{"date": "2026-11-10"}]}]}
+        self.assertEqual(server.data_reference_date(recent, date(2026, 11, 30)), date(2026, 11, 30))
+
+    def test_registry_birth_dates_do_not_anchor_activity(self):
+        data = {"sheets": {"\u0440\u0435\u0435\u0441\u0442\u0440": {"rows": [{"\u0414\u0430\u0442\u0430 \u0440\u043e\u0436\u0434\u0435\u043d\u0438\u044f": "2020-01-01"}]}}}
+        self.assertIsNone(server.latest_event_date(data))
+
+
 class ReferenceReconciliationTests(unittest.TestCase):
     def test_pandas_reference_counts_and_difference_report(self):
         registry = pd.DataFrame([
