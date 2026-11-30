@@ -353,7 +353,10 @@ class ApiTests(unittest.TestCase):
         connection.request("GET", f"/app.js?v={app_hash}")
         asset = connection.getresponse()
         self.assertIn("immutable", asset.getheader("Cache-Control", ""))
-        asset.read()
+        script = asset.read()
+        lactation = script.split(b"function renderLactationChart", 1)[1].split(b"\nfunction ", 1)[0]
+        self.assertNotIn(b"\\u04", lactation)
+        self.assertNotIn(b"R?", lactation)
         connection.close()
 
         server.seed_sample_if_empty()
