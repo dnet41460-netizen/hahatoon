@@ -587,4 +587,4 @@ function renderCalendar(){
 
 function renderAll(){renderPermissions();renderDashboard();const active=document.querySelector('.active-view')?.id?.replace('view-','');if(active==='animals')renderAnimals();if(active==='tasks')renderTasks();if(active==='calendar')renderCalendar();if(active==='activity')renderActivity();if(active==='quality')renderQuality();applyLanguage()}
 async function init(){wire();await loadTranslations();applyLanguage();bootstrapAuth()}
-init();"
+init();
