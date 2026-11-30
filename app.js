@@ -43,7 +43,7 @@ const QUALITY_TYPES={
   unrecognizedVariants:{label:'Неизвестные варианты справочников',description:'Новые значения не подменялись автоматически; проверьте и сопоставьте их вручную.',rows:d=>Object.entries(d.unrecognizedVariants||{}).flatMap(([field,items])=>items.map(x=>({...x,field})))},
 };
 
-const state={calendar:[],milkTrend:[],reproduction:null,reproductionLoading:false,reproShowAll:false,user:null,role:'\u0417\u043e\u043e\u0442\u0435\u0445\u043d\u0438\u043a',animals:[...SAMPLE_ANIMALS],book:null,diagnostics:null,audit:[],records:{},summary:null,taskResolutions:[],isDemo:false,demoMode:true,production:false,demoAccounts:[],uiMode:'full',uiConfig:{modes:{full:{label:'\u041f\u043e\u043b\u043d\u0430\u044f \u0432\u0435\u0440\u0441\u0438\u044f',hiddenModules:[],hideExports:false},case:{label:'\u041a\u0435\u0439\u0441',hiddenModules:['tasks','analytics','activity'],hideExports:true}},walkthrough:[]},search:'',page:1,pageSize:15,qualityFilter:'all',taskFilter:'all',milkRange:7,herdScope:'active'};
+const state={calendar:[],milkTrend:[],reproduction:null,reproductionLoading:false,reproShowAll:false,user:null,role:'\u0417\u043e\u043e\u0442\u0435\u0445\u043d\u0438\u043a',animals:[...SAMPLE_ANIMALS],book:null,diagnostics:null,audit:[],records:{},summary:null,taskResolutions:[],isDemo:false,demoMode:true,production:false,demoAccounts:[],uiMode:'full',uiConfig:{modes:{full:{label:'\u041f\u043e\u043b\u043d\u0430\u044f \u0432\u0435\u0440\u0441\u0438\u044f',hiddenModules:[],hideExports:false},case:{label:'\u041a\u0435\u0439\u0441',hiddenModules:['tasks','analytics','activity'],hideExports:true}},walkthrough:[]},search:'',page:1,pageSize:15,qualityFilter:'all',taskFilter:'all',milkRange:90,herdScope:'active'};
 let toastTimer=null,pendingEvent=null,modalReturnFocus=null,accountReturnFocus=null,tourIndex=0,tourOriginalUser='',tourOriginalMode='full';
 const $=(selector,root=document)=>root.querySelector(selector);
 const $$=(selector,root=document)=>[...root.querySelectorAll(selector)];
@@ -133,14 +133,22 @@ function groupCounts(){if(state.herdScope==='active'&&state.summary?.groups)retu
 function currentHerd(){return state.animals.filter(a=>clean(a.status)==='в стаде')}
 function qualityTotal(){const summary=state.diagnostics?.summary;if(!summary)return null;return ['dateReview','injReview','inventoryCollisions','ambiguousVetLinks','milkAnomalies','missingUltrasound','calvesMissingRegistry','unlinkedExits','unlinkedMovements'].reduce((sum,key)=>sum+(summary[key]||0),0)}
 function milkSeries(){
-  if(state.milkTrend?.length){const latest=state.milkTrend.at(-1).date;const start=latest?new Date(new Date(latest+'T00:00:00Z').getTime()-(state.milkRange-1)*86400000).toISOString().slice(0,10):'';const rows=state.milkTrend.filter(row=>row.date>=start);const avg=key=>{const values=rows.map(row=>row[key]).filter(value=>Number.isFinite(value)&&value>0);return values.length?values.reduce((a,b)=>a+b,0)/values.length:0};return{average:avg('milk'),fat:avg('fat'),protein:avg('protein'),series:rows.map(row=>row.milk),labels:rows.map(row=>new Date(row.date+'T00:00:00').toLocaleDateString('ru-RU',{day:'2-digit',month:'short'}))}}
-  const sheets=state.book?.sheets||{};const sheet=Object.entries(sheets).find(([name])=>name.toLocaleLowerCase('ru').includes('\u0434\u043e\u0439'))?.[1];const rows=sheet?.rows||[];
-  const value=(row,terms)=>{const entry=Object.entries(row).find(([key])=>terms.some(term=>key.toLocaleLowerCase('ru').includes(term)));return entry?.[1]};
-  const collisions=new Set((state.diagnostics?.inventoryCollisions||[]).map(x=>String(x.inventory)));
-  const valid=[];
-  for(const row of rows){const id=String(value(row,['animal id','\u0438\u043d\u0432'])??'').replace(/\.0$/,'');const date=normalizeClientDate(value(row,['test date','\u0434\u0430\u0442\u0430']));const milk=num(value(row,['milk','\u0443\u0434\u043e\u0439']));if(!date||milk===null||milk<=0||milk>=80||milk===99.9||collisions.has(id))continue;valid.push({id,date,milk,fat:num(value(row,['fat','\u0436\u0438\u0440'])),protein:num(value(row,['protein','\u0431\u0435\u043b\u043e\u043a']))})}
-  const allDates=[...new Set(valid.map(row=>row.date))].sort();const latest=allDates.at(-1);const start=latest?new Date(new Date(latest+'T00:00:00Z').getTime()-(state.milkRange-1)*86400000).toISOString().slice(0,10):'';const dates=allDates.filter(date=>date>=start);const selectedDates=new Set(dates);const selected=valid.filter(row=>selectedDates.has(row.date));const avg=key=>{const list=selected.map(row=>row[key]).filter(value=>value!==null&&value>0);return list.length?list.reduce((a,b)=>a+b,0)/list.length:0};
-  return {average:avg('milk'),fat:avg('fat'),protein:avg('protein'),series:dates.map(date=>{const values=selected.filter(row=>row.date===date).map(row=>row.milk);return values.reduce((a,b)=>a+b,0)/values.length}),labels:dates.map(date=>new Date(date+'T00:00:00').toLocaleDateString('ru-RU',{day:'2-digit',month:'short'}))};
+  const source=state.milkTrend?.length?[...state.milkTrend]:[];
+  if(!source.length){
+    const sheets=state.book?.sheets||{},sheet=Object.entries(sheets).find(([name])=>name.toLocaleLowerCase('ru').includes('дой'))?.[1];
+    const value=(row,terms)=>Object.entries(row).find(([key])=>terms.some(term=>key.toLocaleLowerCase('ru').includes(term)))?.[1];
+    const collisions=new Set((state.diagnostics?.inventoryCollisions||[]).map(item=>String(item.inventory)));
+    for(const row of sheet?.rows||[]){const id=String(value(row,['animal id','инв'])??'').replace(/\.0$/,'');const date=normalizeClientDate(value(row,['test date','дата']));const milk=num(value(row,['milk','удой']));if(date&&milk!==null&&milk>0&&milk<80&&milk!==99.9&&!collisions.has(id))source.push({date,milk,fat:num(value(row,['fat','жир'])),protein:num(value(row,['protein','белок']))})}
+  }
+  const anchor=state.referenceDate||source.map(row=>row.date).filter(Boolean).sort().at(-1);
+  if(!anchor)return{average:0,fat:0,protein:0,series:[],labels:[]};
+  const start=new Date(new Date(anchor+'T00:00:00Z').getTime()-(state.milkRange-1)*86400000).toISOString().slice(0,10);
+  const rows=source.filter(row=>row.date>=start&&row.date<=anchor);
+  const avg=key=>{const values=rows.map(row=>row[key]).filter(value=>Number.isFinite(value)&&value>0);return values.length?values.reduce((a,b)=>a+b,0)/values.length:0};
+  const weeks=new Map();
+  for(const row of rows){const week=new Date(row.date+'T00:00:00Z');week.setUTCDate(week.getUTCDate()-((week.getUTCDay()+6)%7));const key=week.toISOString().slice(0,10);if(!weeks.has(key))weeks.set(key,[]);weeks.get(key).push(row.milk)}
+  const values=[...weeks.entries()].sort(([a],[b])=>a.localeCompare(b));
+  return{average:avg('milk'),fat:avg('fat'),protein:avg('protein'),series:values.map(([,items])=>items.reduce((sum,item)=>sum+item,0)/items.length),labels:values.map(([week])=>new Date(week+'T00:00:00').toLocaleDateString('ru-RU',{day:'2-digit',month:'short'}))};
 }
 function normalizeClientDate(value){
   if(value===null||value===undefined||value==='')return'';
@@ -151,14 +159,24 @@ function normalizeClientDate(value){
   const d=new Date(s);return Number.isNaN(+d)?'':d.toISOString().slice(0,10);
 }
 function renderDonut(groups){
-  const all=Object.entries(groups).sort((a,b)=>b[1]-a[1]);const shown=all.slice(0,5);const remainder=all.slice(5).reduce((sum,item)=>sum+item[1],0);if(remainder)shown.push(['\u0414\u0440\u0443\u0433\u0438\u0435',remainder]);
-  const colors=['#3e7957','#75a576','#b5ca93','#d6dfc4','#a7b5ab','#8d9f91'];const total=all.reduce((sum,item)=>sum+item[1],0);let point=0;
-  const parts=shown.map(([,count],i)=>{const start=point;point+=total?count/total*100:0;return `${colors[i%colors.length]} ${start.toFixed(2)}% ${point.toFixed(2)}%`});
-  $('#herdDonut').style.background=parts.length?`conic-gradient(${parts.join(',')})`:'#e8ede8';$('#donutTotal').textContent=fmt(total);
-  $('#herdLegend').innerHTML=shown.map(([name,count],i)=>`<div class="legend-item"><i class="legend-swatch" style="background:${colors[i%colors.length]}"></i><span>${esc(name)}</span><b>${fmt(count)}</b></div>`).join('')||'<span class="muted">\u041d\u0435\u0442 \u0434\u0430\u043d\u043d\u044b\u0445 \u043e \u0441\u0442\u0430\u0434\u0435</span>';
+  const aliases={
+    ['раздой']:'Раздой',['раздойная']:'Раздой',
+    ['дойное 1']:'Дойное 1',['дойное 2']:'Дойное 2',
+    ['сухостой']:'Сухостой',['сухостойные']:'Сухостой',
+    ['без группы']:'Без группы',['не указана']:'Без группы',['нет группы']:'Без группы'
+  };
+  const merged=new Map();
+  for(const [raw,count] of Object.entries(groups)){const key=String(raw||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru');const name=aliases[key]||String(raw||'Без группы').trim().replace(/\s+/g,' ');merged.set(name,(merged.get(name)||0)+Number(count||0))}
+  const all=[...merged.entries()].filter(([,count])=>count>0).sort((a,b)=>b[1]-a[1]);
+  const total=all.reduce((sum,[,count])=>sum+count,0),small=all.filter(([,count])=>total&&count/total<0.05),smallTotal=small.reduce((sum,[,count])=>sum+count,0);
+  const shown=smallTotal>0&&smallTotal/total<0.05?[...all.filter(item=>!small.includes(item)),['Прочие',smallTotal]].sort((a,b)=>b[1]-a[1]):all;
+  const colors=['#3e7957','#75a576','#b5ca93','#d6dfc4','#a7b5ab','#8d9f91'];let point=0;
+  const parts=shown.map(([,count],i)=>{const start=point;point+=total?count/total*100:0;return colors[i%colors.length]+' '+start.toFixed(2)+'% '+point.toFixed(2)+'%'});
+  $('#herdDonut').style.background=parts.length?'conic-gradient('+parts.join(',')+')':'#e8ede8';$('#donutTotal').textContent=fmt(total);
+  $('#herdLegend').innerHTML=shown.map(([name,count],i)=>'<div class="legend-item"><i class="legend-swatch" style="background:'+colors[i%colors.length]+'"></i><span>'+esc(name)+'</span><b>'+fmt(count)+'</b></div>').join('')||'<span class="muted">Нет данных о стаде</span>';
 }
 function drawMilkChart(info){
-  if(!info.series.length){$('#milkChart').innerHTML='<div class="empty-state">Нет доек за выбранный период.</div>';$('#milkAxis').innerHTML='';return}
+  if(info.series.length<2){$('#milkChart').innerHTML='<div class="empty-state">Недостаточно недельных точек для построения динамики за выбранный период.</div>';$('#milkAxis').innerHTML='';return}
   const values=info.series,w=560,h=120,p=8,min=Math.min(...values)-1,max=Math.max(...values)+1||1;
   const pts=values.map((v,i)=>[values.length===1?w/2:p+i*(w-2*p)/(values.length-1),h-p-(v-min)/(max-min)*(h-2*p)]);
   const line=pts.map((pt,i)=>(i?'L':'M')+pt[0].toFixed(1)+' '+pt[1].toFixed(1)).join(' ');const area=`${line} L ${pts.at(-1)[0]} ${h} L ${pts[0][0]} ${h} Z`;
