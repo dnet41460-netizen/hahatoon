@@ -381,6 +381,169 @@ class ApiTests(unittest.TestCase):
         status, _ = self.call("POST", "/api/animals", {"id":"9123","name":"????"}, headers={"X-Demo-Role":"zootech"})
         self.assertEqual(status, 403)
 
+    def test_every_role_is_checked_against_every_write_endpoint(self):
+        """Exercise every mutating route with each session role over HTTP."""
+        server.seed_sample_if_empty()
+        animal_uid = server.get_import_data()["animals"][0]["uid"]
+        roles = {key: server.ROLE_KEYS[key] for key in server.ROLE_KEYS}
+
+        # Endpoints with a single role policy. For permitted profiles, deliberately
+        # reach a harmless validation/not-found result; forbidden profiles must stop
+        # at the server-side role check.
+        common_cases = [
+            ("POST", "/api/import", {}, {"zootech", "vet", "operator"}, 400),
+            ("POST", "/api/import/preview", {}, {"zootech", "vet", "operator"}, 400),
+            ("POST", "/api/animals", {"id": "matrix-unique", "name": "Matrix", "injOriginal": "T123456789",
+                                       "birth": "2020-01-01", "breed": "Проверка", "group": "Тест", "status": "в стаде"},
+             {"zootech"}, 201),
+            ("PUT", f"/api/animals/{quote(animal_uid, safe='')}", {"name": "Проверка доступа"}, {"zootech"}, 200),
+            ("PUT", f"/api/animals/{quote(animal_uid, safe='')}/registry-dates", {"birth": "2020-01-01"},
+             {"operator"}, {404, 409, 422}),
+            ("POST", f"/api/animals/{quote(animal_uid, safe='')}/public-link", {}, {"zootech", "vet", "operator"}, 201),
+            ("POST", "/api/links", {"sheet": "неизвестный лист", "row": 1, "uid": animal_uid},
+             {"zootech", "vet"}, 422),
+            ("POST", "/api/exit-check", {"uid": animal_uid}, {"zootech"}, 200),
+        ]
+        for role_key, role_name in roles.items():
+            for method, path, payload, permitted, allowed_status in common_cases:
+                with self.subTest(role=role_key, method=method, path=path):
+                    status, _ = self.call(method, path, payload, role=role_name)
+                    if role_key in permitted:
+                        expected = allowed_status if isinstance(allowed_status, set) else {allowed_status}
+                        self.assertIn(status, expected)
+                    else:
+                        self.assertEqual(status, 403)
+
+        # The event endpoints share a route but each event type has its own owner.
+        event_fields = {"vet": {"diagnosis": "Осмотр"}, "vaccine": {"activity": "Вакцинация"},
+                        "insemination": {"bull": "Бык-тест"}, "movement": {"to": "Группа-тест"},
+                        "exit": {"reason": "Проверка"}, "milk": {"milk": 31}, "calving": {"calfSex": "тёлка"}}
+        event_owner = {"vet": "vet", "vaccine": "vet", "insemination": "zootech", "movement": "zootech",
+                       "exit": "zootech", "milk": "operator", "calving": "operator"}
+        for role_key, role_name in roles.items():
+            for event_type, fields in event_fields.items():
+                payload = {"uid": animal_uid, "type": event_type, "date": "2026-11-29", **fields}
+                if event_type == "exit":
+                    payload["confirmed"] = True
+                with self.subTest(role=role_key, event=event_type):
+                    status, _ = self.call("POST", "/api/events", payload, role=role_name)
+                    self.assertEqual(status, 201 if event_owner[event_type] == role_key else 403)
+
+        # Record updates must enforce the same ownership as record creation.
+        record_ids = {}
+        for event_type, fields in event_fields.items():
+            record, _ = server.STORE.create_record({"uid": animal_uid, "type": event_type,
+                                                    "date": "2026-11-29", **fields}, roles[event_owner[event_type]])
+            record_ids[event_type] = record["recordId"]
+        for role_key, role_name in roles.items():
+            for event_type, record_id in record_ids.items():
+                with self.subTest(role=role_key, update_event=event_type):
+                    status, _ = self.call("PUT", f"/api/records/{record_id}", {"date": "2026-11-28"}, role=role_name)
+                    self.assertEqual(status, 200 if event_owner[event_type] == role_key else 403)
+
+        task_owner = {"insemination": "zootech", "movement": "zootech", "exit": "zootech",
+                      "vet": "vet", "milk": "operator", "calving": "operator"}
+        for role_key, role_name in roles.items():
+            for task_type, owner in task_owner.items():
+                payload = {"type": task_type, "sheet": "нет такого листа", "row": 1}
+                with self.subTest(role=role_key, task=task_type):
+                    status, _ = self.call("POST", "/api/task-resolutions", payload, role=role_name)
+                    self.assertEqual(status, 409 if role_key == owner else 403)
+
+        # This route is destructive by design; stub the storage operation so the
+        # policy matrix cannot discard even the isolated test fixture's import.
+        with patch.object(server.STORE, "rollback_import", return_value=False):
+            for role_key, role_name in roles.items():
+                with self.subTest(role=role_key, endpoint="rollback"):
+                    status, _ = self.call("POST", "/api/import/rollback", {}, role=role_name)
+                    self.assertEqual(status, 409 if role_key != "manager" else 403)
+
+    def test_empty_database_returns_valid_empty_state(self):
+        status, state = self.call("GET", "/api/state", role=server.ROLE_KEYS["manager"])
+        self.assertEqual(status, 200)
+        self.assertEqual(state.get("animals"), [])
+
+    def test_two_roles_can_write_concurrently_without_session_cross_talk(self):
+        server.seed_sample_if_empty()
+        uid = server.get_import_data()["animals"][0]["uid"]
+        cookies = {}
+        for username in ("zootech", "vet"):
+            connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+            payload = json.dumps({"username": username, "password": "boviid123"}).encode()
+            connection.request("POST", "/api/login", payload, {"Content-Type": "application/json"})
+            response = connection.getresponse()
+            response.read()
+            self.assertEqual(response.status, 200)
+            cookies[username] = response.getheader("Set-Cookie").split(";", 1)[0]
+            connection.close()
+
+        barrier = threading.Barrier(2)
+        outcomes = {}
+        payloads = {"zootech": {"uid": uid, "type": "insemination", "date": "2026-11-29", "bull": "Тестовый бык"},
+                    "vet": {"uid": uid, "type": "vet", "date": "2026-11-29", "diagnosis": "Контрольный осмотр"}}
+
+        def write_as(username):
+            connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+            body = json.dumps(payloads[username], ensure_ascii=False).encode()
+            barrier.wait(timeout=10)
+            connection.request("POST", "/api/events", body,
+                               {"Content-Type": "application/json", "Cookie": cookies[username]})
+            response = connection.getresponse()
+            outcomes[username] = (response.status, json.loads(response.read().decode("utf-8")))
+            connection.close()
+
+        workers = [threading.Thread(target=write_as, args=(username,)) for username in payloads]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=35)
+        self.assertFalse(any(worker.is_alive() for worker in workers))
+        self.assertEqual({name: result[0] for name, result in outcomes.items()}, {"zootech": 201, "vet": 201})
+        roles_written = {entry["role"] for entry in server.STORE.audit() if entry["action"] == "create"}
+        self.assertTrue({server.ROLE_KEYS["zootech"], server.ROLE_KEYS["vet"]}.issubset(roles_written))
+
+    def test_bad_uploads_and_persistence_errors_return_json_without_stopping_server(self):
+        self.call("GET", "/api/state", role=server.ROLE_KEYS["zootech"])
+
+        def upload(filename, payload):
+            boundary = "BOVIID-ERROR-TEST"
+            body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n"
+                    "Content-Type: application/octet-stream\r\n\r\n").encode() + payload + f"\r\n--{boundary}--\r\n".encode()
+            connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+            connection.request("POST", "/api/import", body,
+                               {"Content-Type": f"multipart/form-data; boundary={boundary}", "Cookie": self.session_cookie})
+            response = connection.getresponse()
+            result = (response.status, json.loads(response.read().decode("utf-8")))
+            connection.close()
+            return result
+
+        status, error = upload("wrong.txt", b"not an Excel workbook")
+        self.assertEqual(status, 415)
+        self.assertIn("error", error)
+        status, error = upload("broken.xlsx", b"not a zip workbook")
+        self.assertIn(status, {422, 500})
+        self.assertIn("error", error)
+        with patch.object(server.STORE, "save_import", side_effect=RuntimeError("database write failed")):
+            status, error = upload("valid.xlsx", minimal_xlsx())
+        self.assertEqual(status, 500)
+        self.assertIn("error", error)
+        health, _ = self.call("GET", "/health")
+        self.assertEqual(health, 200)
+
+    def test_upload_size_limit_is_enforced_before_reading_body(self):
+        self.call("GET", "/api/state", role=server.ROLE_KEYS["zootech"])
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        connection.putrequest("POST", "/api/import")
+        connection.putheader("Content-Type", "multipart/form-data; boundary=too-large")
+        connection.putheader("Content-Length", str(server.MAX_UPLOAD + 1))
+        connection.putheader("Cookie", self.session_cookie)
+        connection.endheaders()
+        response = connection.getresponse()
+        result = json.loads(response.read().decode("utf-8"))
+        self.assertEqual(response.status, 413)
+        self.assertIn("error", result)
+        connection.close()
+
     def test_task_closure_is_role_checked_idempotent_and_persisted(self):
         status, data = self.call("GET", "/api/demo", role=server.ROLE_KEYS["zootech"])
         self.assertEqual(status, 200)
