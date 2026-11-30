@@ -59,7 +59,7 @@ python scripts/smoke_test.py http://127.0.0.1:8000
 
 ## Что откатывать / продолжение
 
-Все изменения находятся в десяти небольших коммитах после `64fd3fa`; их можно отменять выборочно через `git revert` в отдельной ветке. Не использовать reset/force push. Перед публикацией сначала прогнать smoke против preview окружения с постоянной БД и убедиться, что импорт и миграции работают на копии данных.
+All changes are in 14 small commits after `64fd3fa`; they can be reverted selectively with `git revert` on a separate branch. Do not use reset or force push. Before publishing, run smoke against a preview environment with persistent storage and verify import and migrations against a data copy.
 
 См. также [NIGHT_LOG.md](NIGHT_LOG.md), где сохранены подробные этапы, решения и результаты.
 
