@@ -2,7 +2,23 @@
 
 Русскоязычный MVP для кейса 1 AI Industry Hackathon by SKO Hub. Прототип импортирует девять рабочих листов, ведёт паспорта животных и историю событий, помогает находить проблемы качества данных.
 
-## Запуск локально
+## Открыть публичный сайт
+
+Для просмотра не нужно ничего устанавливать или загружать:
+
+1. Перейдите по ссылке: <https://boviid.onrender.com>.
+2. На странице входа нажмите кнопку нужной роли: «Зоотехник», «Ветврач», «Оператор» или «Руководитель».
+3. После входа откроется демо со стадом из 2 255 животных. Для просмотра демо Excel-файл загружать не нужно.
+
+Если сайт долго не открывается после простоя, подождите запуска сервера и обновите страницу. В демо-профилях используются тестовые данные. Не загружайте в публичную версию сведения, которые нельзя публиковать.
+
+## Что означают «База» и «Импорт Excel»
+
+База — это хранилище карточек животных, событий, задач и действий пользователей, к которому обращается сайт. В публичном демо на Render база SQLite заполняется обезличенным набором из репозитория. При перезапуске или новом деплое временная база может создаваться заново.
+
+«Импорт Excel» нужен комплексу, чтобы загрузить свою книгу с девятью листами. Сервер проверяет связи и значения, показывает спорные и пустые поля и добавляет их в очередь проверки. Для просмотра готового демо импорт не требуется; данные из загруженного файла обрабатываются сервером.
+
+## Локальный запуск для разработки
 
 Нужны Python 3.10+ и доступ к индексу Python-пакетов при первой установке.
 
@@ -11,9 +27,9 @@ python -m pip install -r requirements.txt
 python server.py
 ```
 
-Откройте <http://127.0.0.1:8000>. Локальная разработка автоматически загружает 300 обезличенных животных из `data/sample/workbook.json`. В production-режиме Render автоматически загружается обезличенный полный кейс: 2 255 карточек и связанные события из `data/sample/full_workbook.json.gz`. Свою книгу Excel можно загрузить в разделе импорта; пустые даты остаются пустыми и попадают в очередь оператора.
+Откройте <http://127.0.0.1:8000>. Локальная разработка автоматически загружает 300 обезличенных животных из `data/sample/workbook.json`. Публичная версия на Render автоматически загружает обезличенный полный набор: 2 255 карточек и связанные события из `data/sample/full_workbook.json.gz`. Свою книгу Excel можно загрузить в разделе импорта; пустые даты остаются пустыми и попадают в очередь оператора.
 
-Demo login is enabled in the browser. Quick profiles use `zootech`, `vet`, `operator`, and `manager`; the demo password is `boviid123`. The manager profile is read-only. Each role gets its own server-side session; changing roles requires logging in as that account.
+Демо-профили: `zootech`, `vet`, `operator` и `manager`; пароль для ручного входа — `boviid123`. Руководитель может только просматривать данные. У каждого профиля отдельная серверная сессия.
 
 ## База и импорт
 
@@ -65,52 +81,40 @@ docker compose up --build -d
 python scripts/smoke_test.py http://127.0.0.1:8000
 ```
 
-Приложение использует PostgreSQL с постоянным Docker volume; порт открыт только на loopback компьютера. Для локального запуска Python доступны `BOVIID_HOST` (по умолчанию `127.0.0.1`) и `PORT` (по умолчанию `8000`). В production задайте `BOVIID_ENV=production`, `BOVIID_SECRET_KEY` и `BOVIID_HOST=0.0.0.0`; сервер откажется запускаться без ключа. Cookie помечается `Secure` в production. Все HTML, API и статические ответы получают `Cache-Control: no-store`.
+При запуске через Docker приложение использует PostgreSQL с постоянным Docker volume; порт открыт только на этом компьютере. Для локального запуска Python доступны `BOVIID_HOST` (по умолчанию `127.0.0.1`) и `PORT` (по умолчанию `8000`). В рабочей среде задайте `BOVIID_ENV=production`, `BOVIID_SECRET_KEY` и `BOVIID_HOST=0.0.0.0`; сервер откажется запускаться без ключа. В рабочей среде cookie помечается `Secure`. Все HTML, API и статические ответы получают `Cache-Control: no-store`.
 
 Для бесплатной демо-версии Render использует SQLite в `/tmp`. Полные анонимизированные данные (2 255 животных, 75 984 события) берутся из сжатого `data/sample/full_workbook.json.gz`; в SQLite хранится компактный индекс, а пустые даты отдельно попадают в задачи оператору. После простоя, перезапуска или деплоя SQLite сбрасывается и набор создаётся заново при старте. Локальная база и полный исходник Excel не публикуются.
 
-Health endpoint `/health` возвращает версию сборки, доступность БД и число карточек. CI запускает тесты и проверку компиляции Python после push и pull request.
+Адрес `/health` возвращает версию сборки, доступность базы и число карточек. CI автоматически запускает тесты и проверку компиляции Python при отправке изменений в GitHub и для запросов на слияние.
 
 
 Уточнение DIM: кривая удоя группирует контрольные дойки в сегменты при снижении DIM. Эта группировка не заменяет даты отёлов; таймлайн показывает их отдельно. Если DIM нет, график не строится. Связь с родителями открывается только при единственном точном совпадении имени, ИНЖ или инвентарного номера; неоднозначные связи не создаются автоматически.
 
 
 
-## Walkthrough and task queue
+## Тур и очередь задач
 
-The header offers a short ?Case? mode and a full mode. The selection is saved per demo profile in browser storage; it changes visibility only and does not change permissions or API data. ?Demo in 2 minutes? uses the loaded data. Its veterinarian step switches to the demo veterinarian and opens a vaccine form for the first animal; the user must explicitly save the event. Closing the tour returns to the profile that started it.
+В шапке доступны краткий режим «Кейс» и полный режим. Выбор сохраняется отдельно для каждого демо-профиля и меняет только видимость разделов, но не права и данные API. Тур «Демо за 2 минуты» использует загруженный набор. На шаге ветеринарного осмотра он переключает профиль на ветврача и открывает форму записи о вакцинации; запись сохранится только после явного нажатия кнопки сохранения. При закрытии тура возвращается исходный профиль.
 
-A responsible specialist can manually close a verified queue item and add an optional note. The database stores the author and time, scoped to the import batch. A later workbook import therefore creates a fresh task queue. Closing a task does not remove source rows or change data-quality calculations. Managers can view the queue but cannot close items.
+Специалист может закрыть проверенную задачу и оставить пояснение. Система сохраняет автора и время закрытия. Руководитель видит очередь, но не может закрывать задачи. Закрытие задачи не удаляет исходные строки и не меняет расчёты качества данных.
 
-The new-event form can filter animals by name, inventory number, or INJ before the user selects a card.
+В форме новой записи можно искать животное по кличке, инвентарному номеру или ИНЖ до выбора карточки.
 
+## Журнал действий
 
-## ???????? ??????? ????????
+Изменения пользователей записываются в журнал. Для каждой записи сохраняются ссылка на предыдущий хеш и собственный SHA-256 хеш. Проверка `GET /api/audit/verify` сообщает, цела ли последовательность записей, и указывает ID первой записи с нарушением, если оно найдено. Это контроль целостности журнала, а не абсолютная защита от любых изменений базы.
 
-??? ????? ???????? ?????? ?????? `prev_hash` ? SHA-256 `entry_hash`; ? ??????? ??????? ????????? ????? ????????? ????????????? ??????? ? ??????? ?????? ?????? ? ??????????. ???????? 0004 ??????????? ??????? ??? ??? ??????????? ???????. ??? tamper-evident ??????? ?????: ??? ???????? ????????? ??? ???????? ?????? ???????, ?? ?? ???????? ?????????? ? ?? ???????? ?? ??????????????, ??????? ????? ?????????? ??? ???? ? ???????? ???.
+## Проверка вакцинации при выбытии
 
-???????? ???????? ???????? ????????????? ?? `GET /api/audit/verify`; ????? ???????? ?????????? ??????????? ??????? ? ID ?????? ?????????? ??????.
+При проверке готовности к выбытию сайт показывает, есть ли в истории вакцинация за последние 365 дней. Это предварительное демонстрационное правило из `data/rules.json`; фактический срок нужно согласовать с ветеринаром комплекса. Автоматической записи о вакцинации проверка не создаёт.
 
-## ???-???? ????? ????????
+## Календарь стада
 
-??????? ?????????? ???, ???? ????????, ???? ? ????, ???????? ??????????, ???????? ?????????, ??????? ??????? ?? ????????? ????? ? ?????? ? ?????. ?????? ?????????? ?????? ????? ??? 365 ???? ? `data/rules.json`; ??? ????????? ???????????????? ???????, ??????? ????????? ??????????? ? ????????????? ?????. ???-???? ? ????????? ???????????: ?????????? ??????? ??????? ?????????? ?????????????, ? ??? ????? ???? ???? ?????????? ??????.
+Календарь показывает расчётные напоминания на ближайшие 30 дней по связанным событиям паспорта. Настройки в `data/rules.json` задают окно УЗИ через 30–35 дней после осеменения, ожидаемый отёл через 280 дней и плановый запуск за 60 дней до ожидаемого отёла. Даты помечены как расчётные и не заменяют подтверждённую запись ветеринара. Эти сроки нужно проверить со специалистами хозяйства.
 
+## Публичная ссылка на паспорт
 
-## ???????????? ?? ????????????? ??????????
-
-??? ??????? ??? ?????? ????? ???????? ????????? ?????????? ?????? ?? ??????????? ????????? ???????? ??????: ???? ?????? ???????????? ???? ????????, ?????????? ?????? ? ???????????? ??????, ???? ??? ???? ????. ??????? ??????????? ? ??????? ????? ????? ? ??????????. ??? ?????? ??? ????????????? ?????? ??????????? ???????? ??????. ????? ? ?????????? ????? ?????? ?????? ?????????; ??????????????? ??????????? ???.
-
-
-## Calculated herd calendar
-
-The calendar shows the next 30 days of reminders derived from animal passport histories. Default rules in `data/rules.json` open the ultrasound window 30 to 35 days after insemination, estimate calving at 280 days, and plan dry-off 60 days before expected calving. Every displayed date is marked as calculated; these estimates do not replace a recorded veterinary result. The thresholds are preliminary and must be confirmed by the farm zootechnician and veterinarian before operational use. Calendar reminders are based only on linked source history and are not written back as animal events.
-
-## Public passport QR
-
-A staff member can create a random-token, read-only verification URL from an animal passport. Only the SHA-256 token digest is stored, and creating a new link invalidates the previous one for that animal. The public page exposes INJ, breed, birth date, parents, status, vaccination dates and a SHA-256 fingerprint of that public snapshot; it excludes staff names and internal notes. Public endpoints are rate-limited by client IP. The QR PNG uses the `qrcode` dependency, and the printed passport includes it after link generation. Set `BOVIID_PUBLIC_URL` to the canonical HTTPS origin in deployments behind a proxy.
-
-Calendar entries scheduled for the next 30 days also appear as role-filtered, read-only tasks: ultrasound reminders go to the zootechnician and expected calving or dry-off reminders go to the operator. Their calculated status is visible, they link back to the animal passport, and they cannot be closed as if a real source record had been entered.
-
+Сотрудник может создать из карточки животного случайную ссылку только для чтения и QR-код. Страница проверки показывает основные сведения паспорта и даты вакцинации, но не показывает имена сотрудников и внутренние заметки. Для новой ссылки сохраняется хеш токена; новая ссылка отключает предыдущую для этой карточки.
 ## Карта для жюри
 
 Публичный прототип: https://boviid.onrender.com. Полная карта доступна по адресу `/for-experts` и через ссылку «Для жюри» в шапке.
@@ -142,13 +146,13 @@ python scripts/smoke_test.py https://boviid.onrender.com
 
 ## Проверка на нагрузке (29.11.2026)
 
-`python scripts/benchmark_scale.py` generates a temporary synthetic workbook with 2,255 animals and exactly 80,000 events; it contains no organizer data and is not committed. Latest Windows run (30 Nov 2026): import 42.59 s; full state API 5.81 s cold / 4.32 s cached; Chrome first view 6.47 s; 15-row registry 0.14 s; timeline 2.78 s; data quality 0.44 s; calendar 0.31 s. The 2-second target is not met for import, state API, first view, or timeline. These are local Windows/SQLite measurements, not Render measurements.
+`python scripts/benchmark_scale.py` создаёт временный синтетический набор из 2 255 животных и 80 000 событий; данные организаторов в него не входят, файл не коммитится. Замеры на Windows (30.11.2026): импорт — 42,59 с; полный API состояния — 5,81 с при холодном старте и 4,32 с при повторном запросе; первый экран в Chrome — 6,47 с; список из 15 животных — 0,14 с; история животного — 2,78 с; качество данных — 0,44 с; календарь — 0,31 с. Цель в 2 секунды не достигнута для импорта, полного состояния, первого экрана и истории. Это локальные замеры Windows/SQLite, а не Render.
 
 Независимая сверка: `python -m pip install -r requirements-audit.txt`, затем `python scripts/reconcile_workbook.py "C:\path\to\Кейс 1.xlsx"`. На исходной книге организаторов pandas и приложение совпали: животных 2 255, в стаде 1 121, ИНЖ требуют проверки 6, повторяющиеся инвентарные номера 66 групп, осеменения без результата УЗИ 274. Исходный файл остаётся вне репозитория.
 
 ## Защита входа и запросов
 
-Cookie сессии отмечается `HttpOnly`, `SameSite=Lax` и `Secure` в production. Сервер отклоняет запросы записи с чужим `Origin` или `Sec-Fetch-Site: cross-site`; неудачные входы ограничены десятью попытками с одного адреса за десять минут. API проверяет роль на сервере. Эти меры — защита демонстрационного прототипа, а не замена промышленной схемы идентификации и управления секретами.
+Cookie сессии отмечается `HttpOnly`, `SameSite=Lax` и `Secure` в рабочей среде. Сервер отклоняет запросы записи с чужим `Origin` или `Sec-Fetch-Site: cross-site`; неудачные входы ограничены десятью попытками с одного адреса за десять минут. Сервер проверяет роль для запросов API. Эти меры защищают демонстрационный прототип, но не заменяют промышленную систему учётных записей и управления секретами.
 
 Для локальной проверки качества установите `python -m pip install -r requirements-dev.txt`, затем запустите `python -m unittest discover -s tests -q` и `python -m ruff check .`. CI выполняет те же проверки на GitHub Actions.
 
@@ -157,15 +161,15 @@ Cookie сессии отмечается `HttpOnly`, `SameSite=Lax` и `Secure` 
 Playwright-проверка прошла по доступным разделам для зоотехника, ветеринара, оператора и руководителя при ширине 1440 и 375 px. На телефоне обнаружилось горизонтальное переполнение верхней панели из-за дублирующих бейджа набора данных и роли; на узком экране они скрыты, роль остаётся в карточке пользователя. Повторный проход: горизонтального переполнения нет во всех проверенных разделах. Это проверка навигации и ширины страницы; она не заменяет ручную проверку всех форм и состояний сети.
 
 
-## Project guides
+## Документы проекта
 
-- Architecture and data model: `docs/ARCHITECTURE.md`
-- Pilot deployment and data transfer: `docs/PILOT.md`
-- Jury walkthrough: `docs/DEMO_SCRIPT.md`
-- Screen audit: `docs/AUDIT.md`
-- Scale measurements: `docs/SCALE_BENCHMARK.md`
+- Архитектура и модель данных: `docs/ARCHITECTURE.md`
+- Пилотное развёртывание и перенос данных: `docs/PILOT.md`
+- Сценарий для жюри: `docs/DEMO_SCRIPT.md`
+- Аудит экранов: `docs/AUDIT.md`
+- Замеры нагрузки: `docs/SCALE_BENCHMARK.md`
 
-Screenshots: `docs/screenshots/overview.png`, `docs/screenshots/animals.png`, and `docs/screenshots/data-quality.png`.
+Скриншоты: `docs/screenshots/overview.png`, `docs/screenshots/animals.png`, `docs/screenshots/data-quality.png`.
 
 ## Интерпретация даты и списка «Требуют проверки»
 
